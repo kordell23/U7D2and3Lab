@@ -1,0 +1,135 @@
+// Data layer. Uses Supabase when configured, otherwise a local demo store
+// (localStorage + BroadcastChannel) so the whole thing can be previewed in one browser.
+(function () {
+  const cfg = window.LAB_CONFIG || {};
+  const useSupabase = !!(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase);
+
+  const uid = () =>
+    (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+  const nowIso = () => new Date().toISOString();
+  const matches = (row, m) => Object.keys(m || {}).every((k) => row[k] === m[k]);
+
+  // ---------- Local demo driver ----------
+  function localDriver() {
+    const KEY = "teamlab_demo_db";
+    let chan = null;
+    try { chan = new BroadcastChannel("teamlab_demo"); } catch (e) {}
+    const listeners = new Set();
+    const read = () => {
+      try { return JSON.parse(localStorage.getItem(KEY)) || { sessions: [], teams: [], players: [] }; }
+      catch (e) { return { sessions: [], teams: [], players: [] }; }
+    };
+    const write = (db) => {
+      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+      if (chan) chan.postMessage("change");
+      listeners.forEach((fn) => fn());
+    };
+    if (chan) chan.onmessage = () => listeners.forEach((fn) => fn());
+    window.addEventListener("storage", (e) => { if (e.key === KEY) listeners.forEach((fn) => fn()); });
+
+    return {
+      mode: "demo",
+      async list(table, m) { return read()[table].filter((r) => matches(r, m)); },
+      async insert(table, row) {
+        const db = read();
+        const full = Object.assign({ id: uid(), created_at: nowIso() }, row);
+        if (table === "sessions" && db.sessions.some((s) => s.code === full.code)) throw new Error("duplicate code");
+        db[table].push(full); write(db); return full;
+      },
+      async update(table, m, patch) {
+        const db = read(); const out = [];
+        db[table].forEach((r) => { if (matches(r, m)) { Object.assign(r, patch); out.push(r); } });
+        write(db); return out;
+      },
+      async remove(table, m) {
+        const db = read(); db[table] = db[table].filter((r) => !matches(r, m)); write(db);
+      },
+      watch(sessionId, cb) {
+        let t = null; const fn = () => { clearTimeout(t); t = setTimeout(cb, 60); };
+        listeners.add(fn); return () => listeners.delete(fn);
+      },
+    };
+  }
+
+  // ---------- Supabase driver ----------
+  function supaDriver() {
+    const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+      auth: { persistSession: false },
+    });
+    const chk = (res) => { if (res.error) throw res.error; return res.data; };
+    return {
+      mode: "live",
+      async list(table, m) { return chk(await sb.from(table).select("*").match(m || {})); },
+      async insert(table, row) { return chk(await sb.from(table).insert(row).select().single()); },
+      async update(table, m, patch) { return chk(await sb.from(table).update(patch).match(m).select()); },
+      async remove(table, m) { chk(await sb.from(table).delete().match(m)); },
+      watch(sessionId, cb) {
+        let t = null; let live = false;
+        const fire = () => { clearTimeout(t); t = setTimeout(cb, 120); };
+        const ch = sb.channel("lab-" + sessionId + "-" + Math.random().toString(36).slice(2, 7));
+        ["teams", "players"].forEach((table) =>
+          ch.on("postgres_changes", { event: "*", schema: "public", table, filter: "session_id=eq." + sessionId }, fire));
+        ch.on("postgres_changes", { event: "*", schema: "public", table: "sessions", filter: "id=eq." + sessionId }, fire);
+        ch.subscribe((status) => { live = status === "SUBSCRIBED"; });
+        // Safety net: poll fast if realtime is blocked, slow otherwise.
+        let n = 0;
+        const poll = setInterval(() => { n++; if (!live || n % 5 === 0) cb(); }, 3000);
+        return () => { clearInterval(poll); sb.removeChannel(ch); };
+      },
+    };
+  }
+
+  const driver = useSupabase ? supaDriver() : localDriver();
+
+  // ---------- Shared helpers ----------
+  const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const makeCode = () => Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
+
+  const Store = {
+    mode: driver.mode,
+    uid,
+    nowIso,
+    ...driver,
+
+    async createSession(labId) {
+      for (let i = 0; i < 8; i++) {
+        try { return await driver.insert("sessions", { code: makeCode(), lab_id: labId, status: "lobby" }); }
+        catch (e) { if (i === 7) throw e; }
+      }
+    },
+    async sessionByCode(code) {
+      const rows = await driver.list("sessions", { code: (code || "").trim().toUpperCase() });
+      return rows[0] || null;
+    },
+    async snapshot(sessionId) {
+      const [s, teams, players] = await Promise.all([
+        driver.list("sessions", { id: sessionId }),
+        driver.list("teams", { session_id: sessionId }),
+        driver.list("players", { session_id: sessionId }),
+      ]);
+      teams.sort((a, b) => a.idx - b.idx);
+      players.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+      return { session: s[0] || null, teams, players: players.filter((p) => !p.kicked), all: players };
+    },
+    // Advance a team when every member has cleared the current room.
+    // Conditional on the current section, so many clients can call it safely.
+    async tryAdvance(team, members, totalRooms) {
+      if (!team || team.section >= totalRooms || !members.length) return false;
+      if (!members.every((p) => (p.done_section ?? -1) >= team.section)) return false;
+      const next = team.section + 1;
+      const patch = { section: next, hint: null };
+      if (next >= totalRooms) patch.finished_at = nowIso();
+      const rows = await driver.update("teams", { id: team.id, section: team.section }, patch);
+      return rows.length > 0;
+    },
+  };
+
+  // Per-device memory (wrapped: storage can throw on locked-down browsers).
+  Store.local = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+  };
+
+  window.Store = Store;
+})();

@@ -1,31 +1,26 @@
 # Team Learning Lab
 
-Live, team-based escape-room lab. Teacher hosts on the projector, students join with a code, the whole team must clear each room before it unlocks.
+Students: the main page. Teachers: "Teacher login" on the main page (or /host), PIN required.
 
-- Student page: `/` (index.html)
-- Teacher page: `/host`
+## First-time setup
+1. Supabase SQL Editor: run setup.sql, then update-v2.sql.
+2. Upload every file in this folder to the GitHub repo (no folders). Vercel redeploys on its own.
 
-## Setup (one time, ~10 minutes)
+## Hosting
+- Pick a lab, Teams (2-12 teams) or Solo race, power-ups on/off, then Host new game.
+- Students type the code, their name, and pick a team number.
+- Drag students between teams any time.
+- "+ 3 bots" / "+ 8 bots" fills the game with test players so you can try it alone.
 
-1. **Supabase**: create a new project. Open **SQL Editor → New query**, paste everything in `setup.sql`, click **Run**.
-2. In Supabase go to **Project Settings → API** and copy the **Project URL** and the **anon public** key. Paste them into `config.js`.
-3. **GitHub**: create a new repository, click **uploading an existing file**, and drag in everything inside this folder (not the folder itself). Commit.
-4. **Vercel**: **Add New → Project**, pick the repo, click **Deploy**. No settings to change.
+## Scoring
+- 100 for a right answer on the first try, 50 after a miss, -20 for a hint.
+- 5-second wait after every miss. Hint button appears after the first miss.
+- Finish bonus: 1st +300, 2nd +200, 3rd +100.
+- Team points = average of the members' points + finish bonus.
 
-With no keys in `config.js` the site runs in **demo mode**: it works only inside one browser (open `/host` in one tab and `/` in others) so you can preview it.
+## Power-ups (3 first-try answers in a row earns one, hold up to 2)
+Skip, Rewind (another team back 1 question), Freeze (another team, 15s), Shield, Double Points (next 3).
 
-## Running class
-
-1. Open `yoursite.vercel.app/host` on the projector → **Host new game**.
-2. Students go to `yoursite.vercel.app`, type the code and their name.
-3. Drag students into teams (or click a student, then click a team), or set a team size and hit **Auto-assign**.
-4. **Start lab**. Use **Pause all**, **Send hint**, **Unlock next room** (if a kid is absent/stuck), and **×** to remove a student.
-5. **Results** shows team rankings and every exit ticket. **Download spreadsheet** saves a CSV.
-
-Each class period = a new game (**New game** button).
-
-## Making a new lab
-
-Copy `lab-road-to-rio-grande.js`, change the `id`, title, rooms, and exit ticket, then add a `<script>` line for the new file in both `index.html` and `host.html`. It will show up in the Lab dropdown on the host page.
-
-Question types: `mc`, `multi`, `text`, `order`, `match`, `highlight` (tap the sentence in the reading), `map`, and `response` (exit ticket only).
+## Adding labs
+Ask Claude for a new lab file (.json). On the host start screen, click "+ Add lab file" and pick it.
+It is checked, saved to your database, and shows up in the Lab list.

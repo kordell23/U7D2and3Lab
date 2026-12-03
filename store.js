@@ -16,8 +16,11 @@
     try { chan = new BroadcastChannel("teamlab_demo"); } catch (e) {}
     const listeners = new Set();
     const read = () => {
-      try { return JSON.parse(localStorage.getItem(KEY)) || { sessions: [], teams: [], players: [] }; }
-      catch (e) { return { sessions: [], teams: [], players: [] }; }
+      let db;
+      try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+      db = db || {};
+      ["sessions", "teams", "players", "labs"].forEach((t) => { db[t] = db[t] || []; });
+      return db;
     };
     const write = (db) => {
       try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
@@ -29,7 +32,7 @@
 
     return {
       mode: "demo",
-      async list(table, m) { return read()[table].filter((r) => matches(r, m)); },
+      async list(table, m) { return JSON.parse(JSON.stringify(read()[table].filter((r) => matches(r, m)))); },
       async insert(table, row) {
         const db = read();
         const full = Object.assign({ id: uid(), created_at: nowIso() }, row);
@@ -59,7 +62,7 @@
     const chk = (res) => { if (res.error) throw res.error; return res.data; };
     return {
       mode: "live",
-      async list(table, m) { return chk(await sb.from(table).select("*").match(m || {})); },
+      async list(table, m, cols) { return chk(await sb.from(table).select(cols || "*").match(m || {})); },
       async insert(table, row) { return chk(await sb.from(table).insert(row).select().single()); },
       async update(table, m, patch) { return chk(await sb.from(table).update(patch).match(m).select()); },
       async remove(table, m) { chk(await sb.from(table).delete().match(m)); },
@@ -85,17 +88,23 @@
   const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   const makeCode = () => Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
 
+  const SESSION_COLS = "id,code,lab_id,status,mode,team_count,powerups,created_at";
   const Store = {
     mode: driver.mode,
     uid,
     nowIso,
     ...driver,
 
-    async createSession(labId) {
+    async createSession(opts) {
       for (let i = 0; i < 8; i++) {
-        try { return await driver.insert("sessions", { code: makeCode(), lab_id: labId, status: "lobby" }); }
-        catch (e) { if (i === 7) throw e; }
+        try {
+          return await driver.insert("sessions", { code: makeCode(), status: "lobby", lab_id: opts.labId, lab: opts.lab, mode: opts.mode, team_count: opts.teamCount, powerups: opts.powerups });
+        } catch (e) { if (i === 7) throw e; }
       }
+    },
+    async sessionLab(sessionId) {
+      const rows = await driver.list("sessions", { id: sessionId }, "lab");
+      return rows[0] ? rows[0].lab : null;
     },
     async sessionByCode(code) {
       const rows = await driver.list("sessions", { code: (code || "").trim().toUpperCase() });
@@ -103,7 +112,7 @@
     },
     async snapshot(sessionId) {
       const [s, teams, players] = await Promise.all([
-        driver.list("sessions", { id: sessionId }),
+        driver.list("sessions", { id: sessionId }, SESSION_COLS),
         driver.list("teams", { session_id: sessionId }),
         driver.list("players", { session_id: sessionId }),
       ]);

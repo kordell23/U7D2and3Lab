@@ -261,33 +261,48 @@
 
     if (ctx.exit) return { el: card, value: exitValue || (() => null) };
 
-    // Gate mode: check button with lockout on wrong answers.
+    // Gate mode: check button, 5-second wait after every miss, hint after the first miss.
     const msg = h("p", { class: "q-msg", role: "status" });
     const btn = h("button", { class: "btn btn-gold btn-check", type: "button", text: "Check answer" });
-    foot.append(msg, btn);
+    const hintBox = h("div", { class: "q-hint", hidden: true });
+    const hintBtn = h("button", { class: "btn btn-ghost sm btn-hint", type: "button", hidden: true, text: `Hint (\u2212${(window.Game && Game.PTS.hint) || 20} pts)` });
+    const showHintText = () => { hintBtn.hidden = true; hintBox.hidden = false; hintBox.innerHTML = ""; hintBox.append(h("span", { class: "q-hint-label", text: "Hint" }), h("span", { text: q.hint })); };
+    const st = ctx.state || {};
+    if (q.hint && st.h) showHintText(); else if (q.hint && st.m) hintBtn.hidden = false;
+    hintBtn.addEventListener("click", () => { showHintText(); ctx.onHint && ctx.onHint(q.id); });
+    foot.append(msg, hintBtn, btn);
+    card.append(hintBox);
+    const finish = (label) => {
+      card._cleanup && card._cleanup();
+      card.classList.add("q-correct");
+      msg.className = "q-msg good"; msg.textContent = label;
+      btn.remove(); hintBtn.remove();
+    };
+    card._skip = () => { finish("Skipped."); setTimeout(() => ctx.onCorrect(q.id, { skip: true }), 450); };
     btn.addEventListener("click", () => {
       if (btn.disabled) return;
+      if (ctx.isFrozen && ctx.isFrozen()) { msg.className = "q-msg bad"; msg.textContent = "Your team is frozen. Hang on\u2026"; return; }
       const r = getAnswer();
       if (r.empty) { msg.className = "q-msg"; msg.textContent = r.msg || "Choose an answer first."; return; }
       if (r.ok) {
-        card._cleanup && card._cleanup();
-        card.classList.add("q-correct");
-        msg.className = "q-msg good"; msg.textContent = "Correct.";
-        btn.remove();
+        finish("Correct.");
         if (q.type === "highlight") markAnnotation(q, ctx);
         if (q.type === "map") ctx.reading.roomEl.querySelector(`.map-zone[data-zone="${q.answer}"]`)?.classList.add("revealed");
         setTimeout(() => ctx.onCorrect(q.id), 650);
         return;
       }
+      ctx.onMiss && ctx.onMiss(q.id);
+      if (q.hint && hintBox.hidden) hintBtn.hidden = false;
       card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
-      let left = ctx.lockout || 10;
+      const until = Date.now() + (ctx.lockout || 5) * 1000;
       btn.disabled = true;
       msg.className = "q-msg bad";
       const tick = () => {
-        msg.textContent = (r.detail ? r.detail + " " : "Not quite. ") + `Re-read and try again in ${left}s.`;
-        if (left-- <= 0) { clearInterval(iv); btn.disabled = false; msg.textContent = r.detail || "Try again."; }
+        const left = Math.ceil((until - Date.now()) / 1000);
+        if (left <= 0) { clearInterval(iv); btn.disabled = false; msg.textContent = r.detail || "Try again."; return; }
+        msg.textContent = (r.detail ? r.detail + " " : "Not quite. ") + `Try again in ${left}s.`;
       };
-      const iv = setInterval(tick, 1000); tick();
+      const iv = setInterval(tick, 250); tick();
     });
     return { el: card };
   }

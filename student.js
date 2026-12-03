@@ -419,7 +419,13 @@
       h("h1", { class: "display xl", text: ordinal(st.place) }),
       h("p", { class: "lede", text: solo() ? `You're in ${ordinal(st.place)} place right now with ${st.score} points.` : `${team.name} is in ${ordinal(st.place)} place right now with ${st.score} points.` }),
       st.bonus ? h("p", { class: "muted", text: `Includes a +${st.bonus} finish bonus.` }) : "",
-      h("p", { class: "muted", text: `Your points: ${me.score || 0}` }))));
+      h("p", { class: "muted", text: `Your points: ${me.score || 0}` }),
+      pdfButton(team, st))));
+  }
+  function pdfButton(team, st) {
+    if (!me.exit_done || !window.Report) return "";
+    return h("button", { class: "btn btn-gold", type: "button", style: "margin-top:22px", text: "Download my results (PDF)", onclick: () =>
+      Report.download({ lab, player: me, teamName: team ? team.name : "", place: st ? ordinal(st.place) : null, mode: S.session.mode, code: S.session.code }) });
   }
 
   function endedView(team) {
@@ -431,7 +437,8 @@
     app.append(topbar(team), h("main", { class: "stage center" }, h("div", { class: "hold" },
       h("p", { class: "eyebrow", text: "Game over" }),
       h("h1", { class: "display", text: st ? `${solo() ? "You" : team.name} finished ${ordinal(st.place)}` : "Thanks for playing" }),
-      h("p", { class: "lede", text: `Your points: ${me.score || 0}` }))));
+      h("p", { class: "lede", text: `Your points: ${me.score || 0}` }),
+      pdfButton(team, st))));
   }
 
   // ---------- Boot ----------

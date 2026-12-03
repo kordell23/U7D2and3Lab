@@ -107,7 +107,13 @@
     stopWatch = Store.watch(id, refresh);
     refresh();
   }
-  function queueRender() {
+  // Redraw only when something changed, and never while a click/drag is in progress.
+  let pointerDown = false, lastSig = "", forceNext = false;
+  document.addEventListener("pointerdown", () => { pointerDown = true; }, true);
+  document.addEventListener("pointerup", () => { setTimeout(() => { pointerDown = false; if (pendingRender) queueRender(true); }, 120); }, true);
+  let pendingRender = false;
+  function queueRender(force) {
+    if (force) forceNext = true;
     if (renderQueued) return; renderQueued = true;
     requestAnimationFrame(() => { renderQueued = false; render(); });
   }
@@ -122,7 +128,7 @@
   }
   async function movePlayer(pid, teamId) {
     selected = null;
-    const p = S.players.find((x) => x.id === pid); if (!p || p.team_id === teamId) return queueRender();
+    const p = S.players.find((x) => x.id === pid); if (!p || p.team_id === teamId) return queueRender(true);
     await Store.update("players", { id: pid }, { team_id: teamId });
   }
   async function placeLeftovers() {
@@ -235,7 +241,10 @@
   function render() {
     if (!S || !lab) return;
     const s = S.session;
-    if ((document.activeElement && document.activeElement.dataset.keep) || dragging) return;
+    if ((document.activeElement && document.activeElement.dataset.keep) || dragging || pointerDown) { pendingRender = true; return; }
+    const sig = JSON.stringify([S.session, S.teams, S.all, tab, selected, Math.floor(Date.now() / 5000)]);
+    if (sig === lastSig && !forceNext) return;
+    lastSig = sig; forceNext = false; pendingRender = false;
     app.innerHTML = "";
     const joinUrl = location.origin + location.pathname.replace(/host(\.html)?$/, "");
     const statusLabel = { lobby: "Lobby", running: "Live", paused: "Paused", ended: "Ended" }[s.status];
@@ -250,8 +259,8 @@
     } }));
     if (s.status === "running") controls.append(h("button", { class: "btn btn-ghost", text: "Pause all", onclick: () => setStatus("paused") }));
     if (s.status === "paused") controls.append(h("button", { class: "btn btn-gold", text: "Resume", onclick: () => setStatus("running") }));
-    if (s.status !== "ended") controls.append(h("button", { class: "btn btn-quiet", text: "End game", onclick: () => { if (confirm("End the game for everyone?")) { setStatus("ended"); tab = "results"; } } }));
-    controls.append(h("button", { class: "btn btn-quiet", text: tab === "board" ? "Results" : "Board", onclick: () => { tab = tab === "board" ? "results" : "board"; queueRender(); } }));
+    if (s.status !== "ended") controls.append(h("button", { class: "btn btn-quiet", text: "End game", onclick: () => { if (confirm("End the game for everyone?")) { setStatus("ended"); tab = "results"; queueRender(true); } } }));
+    controls.append(h("button", { class: "btn btn-quiet", text: tab === "board" ? "Results" : "Board", onclick: () => { tab = tab === "board" ? "results" : "board"; queueRender(true); } }));
     controls.append(h("button", { class: "btn btn-quiet", text: "New game", onclick: () => { if (confirm("Leave this game and start a new one?")) { Store.local.del(SAVE); if (stopWatch) stopWatch(); S = null; startView(); } } }));
 
     app.append(h("header", { class: "hostbar" },
@@ -259,7 +268,7 @@
       h("div", { class: "status s-" + s.status }, h("span", { class: "status-dot" }), statusLabel),
       controls));
     if (Store.mode === "demo") app.append(h("div", { class: "demo-flag inline", text: "Demo mode · only works in this browser." }));
-    app.append(h("div", { class: "host-alert", id: "hostAlert" }));
+    app.append(h("div", { class: "host-alert", id: "hostAlert", text: Date.now() < alertMsg.until ? alertMsg.text : "" }));
 
     if (tab === "results") return app.append(resultsView());
 
@@ -300,7 +309,12 @@
     app.append(grid);
   }
 
-  function alertLine(text) { const a = document.getElementById("hostAlert"); if (a) { a.textContent = text; setTimeout(() => (a.textContent = ""), 3500); } }
+  let alertMsg = { text: "", until: 0 };
+  function alertLine(text) {
+    alertMsg = { text, until: Date.now() + 4000 };
+    const a = document.getElementById("hostAlert"); if (a) a.textContent = text;
+    setTimeout(() => { if (Date.now() >= alertMsg.until) { const el = document.getElementById("hostAlert"); if (el) el.textContent = ""; } }, 4100);
+  }
 
   function dropZone(teamId, el) {
     el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("over"); });
@@ -324,8 +338,8 @@
       out ? h("span", { class: "chip-tag", text: p.exit_done ? "Ticket in" : "Exit ticket" }) : "",
       h("button", { class: "chip-x", type: "button", "aria-label": "Remove " + p.name, text: "×", onclick: (e) => { e.stopPropagation(); kick(p); } }));
     el.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", p.id); el.classList.add("dragging"); dragging = true; });
-    el.addEventListener("dragend", () => { dragging = false; queueRender(); });
-    el.addEventListener("click", (e) => { e.stopPropagation(); selected = selected === p.id ? null : p.id; queueRender(); });
+    el.addEventListener("dragend", () => { dragging = false; queueRender(true); });
+    el.addEventListener("click", (e) => { e.stopPropagation(); selected = selected === p.id ? null : p.id; queueRender(true); });
     return el;
   }
 
@@ -351,7 +365,7 @@
       h("button", { class: "btn btn-ghost sm", text: "Send", onclick: () => { const v = hintInput.value.trim(); if (v) { hintInput.blur(); sendHint(t, v); } } }),
       t.hint ? h("button", { class: "btn btn-quiet sm", text: "Clear", onclick: () => sendHint(t, null) }) : "") : "";
     hintInput.addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.nextSibling.click(); });
-    hintInput.addEventListener("blur", () => setTimeout(queueRender, 50));
+    hintInput.addEventListener("blur", () => setTimeout(() => queueRender(true), 50));
     const status = [];
     if (Game.frozen(t)) status.push(h("span", { class: "tag tag-ice", text: "❄ Frozen" }));
     if (t.shield) status.push(h("span", { class: "tag", text: "⛨ Shield" }));
@@ -389,6 +403,7 @@
     }));
   }
 
+  const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || "th");
   // ---------- Results ----------
   function resultsView() {
     const ranked = Game.rankTeams(S.teams, S.players).filter((x) => x.members.length);
@@ -397,8 +412,11 @@
     const mcs = exit.filter((q) => q.type === "mc");
     const resp = exit.filter((q) => q.type === "response");
     const people = S.players.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+    const qLabel = (q) => q.level || "Q" + (exit.indexOf(q) + 1);
+    const placeOf = (p) => { const i = ranked.findIndex((x) => x.team.id === p.team_id); return i >= 0 ? i + 1 : null; };
+    const pdfFor = (p) => Report.download({ lab, player: p, teamName: teamName(p.team_id), place: placeOf(p) ? ordinal(placeOf(p)) : null, mode: S.session.mode, code: S.session.code });
     const table = h("table", { class: "results" },
-      h("thead", {}, h("tr", {}, h("th", { text: "Student" }), solo() ? "" : h("th", { text: "Team" }), h("th", { text: "Points" }), mcs.map((q) => h("th", { text: "Q" + (exit.indexOf(q) + 1) })), h("th", { text: "Exit" }), resp.map((q) => h("th", { class: "wide", text: "Q" + (exit.indexOf(q) + 1) + " response" })))),
+      h("thead", {}, h("tr", {}, h("th", { text: "Student" }), solo() ? "" : h("th", { text: "Team" }), h("th", { text: "Points" }), mcs.map((q) => h("th", { text: qLabel(q) })), h("th", { text: "Exit" }), resp.map((q) => h("th", { class: "wide", text: qLabel(q) + " response" })), h("th", { text: "PDF" }))),
       h("tbody", {}, people.map((p) => {
         const ex = p.exit || {};
         const sc = mcs.filter((q) => ex[q.id] && ex[q.id].correct).length;
@@ -406,10 +424,11 @@
           h("td", { text: p.name }), solo() ? "" : h("td", { text: teamName(p.team_id) }), h("td", { text: String(p.score || 0) }),
           mcs.map((q) => h("td", { class: ex[q.id] ? (ex[q.id].correct ? "ok" : "no") : "", text: ex[q.id] ? (ex[q.id].correct ? "✓" : "✗") : "—" })),
           h("td", { text: p.exit_done ? `${sc}/${mcs.length}` : "Not done" }),
-          resp.map((q) => h("td", { class: "wide", text: ex[q.id] ? ex[q.id].text : "" })));
+          resp.map((q) => h("td", { class: "wide", text: ex[q.id] ? ex[q.id].text : "" })),
+          h("td", {}, h("button", { class: "btn btn-quiet sm", type: "button", text: "Download", onclick: () => pdfFor(p) })));
       })));
     const csv = () => {
-      const rows = [["Student", "Team", "Points", ...mcs.map((q) => "Q" + (exit.indexOf(q) + 1)), "Exit score", ...resp.map((q) => "Q" + (exit.indexOf(q) + 1) + " response")]];
+      const rows = [["Student", "Team", "Points", ...mcs.map((q) => qLabel(q)), "Exit score", ...resp.map((q) => qLabel(q) + " response")]];
       people.filter((p) => !p.is_bot).forEach((p) => {
         const ex = p.exit || {};
         rows.push([p.name, solo() ? "" : teamName(p.team_id), p.score || 0, ...mcs.map((q) => (ex[q.id] ? (ex[q.id].correct ? "Correct" : "Wrong: " + ex[q.id].choice) : "")), p.exit_done ? mcs.filter((q) => ex[q.id] && ex[q.id].correct).length + "/" + mcs.length : "Not done", ...resp.map((q) => (ex[q.id] ? ex[q.id].text : ""))]);
@@ -437,17 +456,17 @@
   }
   function pinView() {
     app.innerHTML = "";
-    const input = h("input", { class: "field field-code", type: "password", inputmode: "numeric", maxlength: "12", placeholder: "PIN", autocomplete: "off" });
+    const input = h("input", { class: "field field-code", type: "password", maxlength: "40", placeholder: "Password", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
     const msg = h("p", { class: "form-err" });
     const form = h("form", { class: "host-start", onsubmit: async (e) => {
       e.preventDefault();
-      if ((await sha(input.value.trim())) === window.LAB_CONFIG.HOST_PIN_HASH) { Store.local.set(PIN_KEY, window.LAB_CONFIG.HOST_PIN_HASH); boot(); }
-      else { msg.textContent = "Wrong PIN."; input.value = ""; input.focus(); }
+      if ((await sha(input.value.trim().toLowerCase())) === window.LAB_CONFIG.HOST_PIN_HASH) { Store.local.set(PIN_KEY, window.LAB_CONFIG.HOST_PIN_HASH); boot(); }
+      else { msg.textContent = "Wrong password."; input.value = ""; input.focus(); }
     } },
       h("p", { class: "eyebrow", text: "Teachers only" }),
       h("h1", { class: "display", text: "Host console" }),
       h("div", { class: "rule" }),
-      h("label", { class: "lbl" }, "Teacher PIN", input), msg,
+      h("label", { class: "lbl" }, "Teacher password", input), msg,
       h("button", { class: "btn btn-gold btn-lg", type: "submit", text: "Unlock" }),
       h("a", { class: "teacher-link", href: "index.html", text: "Back to the student page" }));
     app.append(h("main", { class: "stage center" }, form));

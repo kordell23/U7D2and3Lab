@@ -81,9 +81,10 @@ window.LABS["road-to-rio-grande"] = {
       ],
     },
   ],
+  // Exit ticket runs Approaches -> Meets -> Masters. "level" is only shown to the teacher.
   exit: [
-    { id: "x1", type: "mc", prompt: "After the U.S.-Mexican War, what became the official border between the United States and Mexico?", options: ["The Rio Grande", "The Nueces River", "The Red River", "The Sabine River"], answer: 0 },
-    { id: "x2", type: "mc", prompt: "How did Texas benefit from the Compromise of 1850?", options: ["It received $10 million to help pay its debts", "It became a free state", "It gained California", "It was allowed to leave the Union"], answer: 0 },
-    { id: "x3", type: "response", prompt: "Explain one cause of the U.S.-Mexican War. Use a detail from today's lab." },
+    { id: "x1", level: "Approaches", type: "mc", prompt: "After the U.S.-Mexican War, what became the official border between the United States and Mexico?", options: ["The Rio Grande", "The Nueces River", "The Red River", "The Sabine River"], answer: 0 },
+    { id: "x2", level: "Meets", type: "mc", prompt: "Why did fighting break out between the United States and Mexico in 1846?", options: ["Both countries claimed the land between the Nueces River and the Rio Grande, and U.S. troops moved into it.", "Mexico wanted to take back the Louisiana Purchase.", "Texas wanted to leave the United States and rejoin Mexico.", "California asked Mexico to help it become a free state."], answer: 0 },
+    { id: "x3", level: "Masters", type: "response", prompt: "President Polk said Mexico \u201cshed American blood upon the American soil.\u201d How would a Mexican leader have described the same event differently, and why? Use evidence from the lab." },
   ],
 };

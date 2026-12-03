@@ -3,6 +3,6 @@
 window.LAB_CONFIG = {
   SUPABASE_URL: "https://rxfqfesserehcxaxbdzy.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_9oesNaSc0AStEOJL0sLwLA_tXCbrN3s",
-  // SHA-256 of the teacher PIN for /host. To change the PIN, ask Claude or hash a new one.
-  HOST_PIN_HASH: "777505743686c6c0371a3bb4848bbc55cb73b86188bb075bec6183711bff6383",
+  // SHA-256 of the teacher password (lowercase) for /host. To change the PIN, ask Claude or hash a new one.
+  HOST_PIN_HASH: "9231aac09e3a815260ffb5ab68359dd3d18fd223dcd0d170aad19d80bdee95d4",
 };

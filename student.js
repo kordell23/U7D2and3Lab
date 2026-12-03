@@ -154,6 +154,7 @@
 
   // ---------- Render ----------
   function render() {
+    if (!document.body.classList.contains("steady")) setTimeout(() => document.body.classList.add("steady"), 900);
     const s = S.session; const team = myTeam();
     document.body.classList.toggle("is-paused", s.status === "paused");
     if (me.kicked) { Store.local.del(SAVE); return simple("removed", "You've been removed", "Ask your teacher if this was a mistake.", true); }
@@ -282,6 +283,10 @@
 
   function drawPowers() {
     const R = roomState; if (!R) return;
+    const t0 = myTeam();
+    const sig = JSON.stringify([me.streak || 0, me.powerups || [], me.double_left || 0, !!(t0 && t0.shield), !!S.session.powerups]);
+    if (R.powSig === sig) return;
+    R.powSig = sig;
     R.powers.innerHTML = "";
     const streak = me.streak || 0;
     if (S.session.powerups) {
@@ -332,22 +337,27 @@
     updatePoints();
     drawPowers();
     const list = mates();
-    R.dots.innerHTML = "";
+    const dotSig = JSON.stringify(list.map((p) => [p.id, p.name, (p.done_section ?? -1) >= sec]));
+    if (R.dotSig !== dotSig) { R.dotSig = dotSig; R.dots.innerHTML = "";
     if (!solo()) list.forEach((p) => R.dots.append(h("span", { class: "mate" + ((p.done_section ?? -1) >= sec ? " clear" : ""), title: p.name },
       h("span", { class: "mate-dot" }), h("span", { text: p.id === me.id ? "You" : p.is_bot ? p.name : first(p.name) }))));
-    if (team.hint) { R.hint.hidden = false; R.hint.innerHTML = ""; R.hint.append(h("span", { class: "eyebrow", text: "Hint from your teacher" }), h("p", { text: team.hint })); }
-    else R.hint.hidden = true;
+    }
+    if (team.hint && R.hintSig === team.hint) { /* unchanged */ }
+    else if (team.hint) { R.hint.hidden = false; R.hint.innerHTML = ""; R.hint.append(h("span", { class: "eyebrow", text: "Hint from your teacher" }), h("p", { text: team.hint })); R.hintSig = team.hint; }
+    else { R.hint.hidden = true; R.hintSig = null; }
     const iDone = (me.done_section ?? -1) >= sec;
     if (iDone && !solo()) {
       const left = list.filter((p) => (p.done_section ?? -1) < sec);
+      const waitSig = left.map((p) => p.id).join();
+      if (R.waitSig !== waitSig || R.wait.hidden) { R.waitSig = waitSig;
       R.wait.hidden = false; R.wait.innerHTML = "";
       R.wait.append(
         h("p", { class: "eyebrow", text: "Room cleared" }),
         h("h2", { class: "wait-title", text: left.length ? "Waiting on your team" : "Opening the next room…" }),
         left.length ? h("ul", { class: "waiting-on" }, left.map((p) => h("li", { text: p.name }))) : "",
-        left.length ? h("p", { class: "muted", text: "Go help them out loud. Explain why, don't just tell them the answer." }) : "");
+        left.length ? h("p", { class: "muted", text: "Go help them out loud. Explain why, don't just tell them the answer." }) : ""); }
       R.qcol.classList.add("dim");
-    } else { R.wait.hidden = true; R.qcol.classList.remove("dim"); }
+    } else { R.wait.hidden = true; R.waitSig = null; R.qcol.classList.remove("dim"); }
     // freeze veil
     clearInterval(freezeTimer);
     const drawFreeze = () => {

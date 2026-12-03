@@ -461,3 +461,8 @@ select.field option { background: var(--panel); }
   .toolsrow, .board { width: calc(100% - 32px); }
   .toasts { left: 16px; right: 16px; align-items: stretch; }
 }
+
+/* No replaying entrance animations on live redraws */
+.steady .team, .steady .join-hero, .steady .brow, .steady .pod, .steady .chip,
+.steady .pslot, .steady .mate, .steady .hint, .steady .waitcard, .steady .lib-list li { animation: none !important; }
+.steady .seg.part::after, .steady .chip, .steady .mate { transition: none !important; }

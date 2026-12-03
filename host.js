@@ -11,6 +11,7 @@
   // ---------- Start screen ----------
   async function startView(err) {
     tab = "board";
+    document.body.classList.remove("steady");
     app.innerHTML = "";
     let dbLabs = [];
     try { dbLabs = await Store.list("labs", {}); } catch (e) { console.error(e); }
@@ -245,6 +246,8 @@
     const sig = JSON.stringify([S.session, S.teams, S.all, tab, selected, Math.floor(Date.now() / 5000)]);
     if (sig === lastSig && !forceNext) return;
     lastSig = sig; forceNext = false; pendingRender = false;
+    // After the first draw of the board, stop replaying entrance animations (that's what looked like flicker).
+    if (!document.body.classList.contains("steady")) setTimeout(() => document.body.classList.add("steady"), 900);
     app.innerHTML = "";
     const joinUrl = location.origin + location.pathname.replace(/host(\.html)?$/, "");
     const statusLabel = { lobby: "Lobby", running: "Live", paused: "Paused", ended: "Ended" }[s.status];

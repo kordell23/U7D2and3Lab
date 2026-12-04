@@ -86,14 +86,14 @@
 
   // ---------- Live ----------
   async function open(id) {
-    sessionId = id; Store.local.set(SAVE, { sessionId: id });
+    sessionId = id; Store.tab.set(SAVE, { sessionId: id });
     if (stopWatch) stopWatch();
     lab = null;
     try { lab = await Store.sessionLab(id); } catch (e) {}
     const refresh = async () => {
       try {
         S = await Store.snapshot(id);
-        if (!S.session) { Store.local.del(SAVE); return startView("That game no longer exists."); }
+        if (!S.session) { Store.tab.del(SAVE); return startView("That game no longer exists."); }
         if (!lab) lab = window.LABS[S.session.lab_id.replace(/^file:/, "")];
         if (!lab) return startView("Couldn't load that game's lab.");
         if (S.session.status === "running") {
@@ -105,18 +105,24 @@
         queueRender();
       } catch (e) { console.error(e); }
     };
-    stopWatch = Store.watch(id, refresh);
+    stopWatch = Store.watch(id, refresh, { alwaysPoll: true });
     refresh();
   }
   // Redraw only when something changed, and never while a click/drag is in progress.
-  let pointerDown = false, lastSig = "", forceNext = false;
-  document.addEventListener("pointerdown", () => { pointerDown = true; }, true);
-  document.addEventListener("pointerup", () => { setTimeout(() => { pointerDown = false; if (pendingRender) queueRender(true); }, 120); }, true);
+  let pointerDown = false, pointerAt = 0, lastSig = "", forceNext = false, typedAt = 0;
+  const release = () => { setTimeout(() => { pointerDown = false; if (pendingRender) queueRender(true); }, 120); };
+  document.addEventListener("pointerdown", () => { pointerDown = true; pointerAt = Date.now(); }, true);
+  document.addEventListener("pointerup", release, true);
+  document.addEventListener("pointercancel", release, true);
+  window.addEventListener("blur", release);
+  document.addEventListener("input", () => { typedAt = Date.now(); }, true);
+  // Keep redrawing every couple seconds no matter what, so the board can never get stuck.
+  setInterval(() => { if (S && lab) queueRender(); }, 2000);
   let pendingRender = false;
   function queueRender(force) {
     if (force) forceNext = true;
     if (renderQueued) return; renderQueued = true;
-    requestAnimationFrame(() => { renderQueued = false; render(); });
+    setTimeout(() => { renderQueued = false; render(); }, 0);
   }
   const solo = () => S.session.mode === "solo";
 
@@ -242,7 +248,10 @@
   function render() {
     if (!S || !lab) return;
     const s = S.session;
-    if ((document.activeElement && document.activeElement.dataset.keep) || dragging || pointerDown) { pendingRender = true; return; }
+    const ae = document.activeElement;
+    const typing = ae && ae.dataset.keep && ae.value && Date.now() - typedAt < 20000;   // a hint being typed
+    const holding = (pointerDown && Date.now() - pointerAt < 1500) || (dragging && Date.now() - pointerAt < 10000);           // mid-click or mid-drag
+    if (typing || holding) { pendingRender = true; return; }
     const sig = JSON.stringify([S.session, S.teams, S.all, tab, selected, Math.floor(Date.now() / 5000)]);
     if (sig === lastSig && !forceNext) return;
     lastSig = sig; forceNext = false; pendingRender = false;
@@ -264,7 +273,7 @@
     if (s.status === "paused") controls.append(h("button", { class: "btn btn-gold", text: "Resume", onclick: () => setStatus("running") }));
     if (s.status !== "ended") controls.append(h("button", { class: "btn btn-quiet", text: "End game", onclick: () => { if (confirm("End the game for everyone?")) { setStatus("ended"); tab = "results"; queueRender(true); } } }));
     controls.append(h("button", { class: "btn btn-quiet", text: tab === "board" ? "Results" : "Board", onclick: () => { tab = tab === "board" ? "results" : "board"; queueRender(true); } }));
-    controls.append(h("button", { class: "btn btn-quiet", text: "New game", onclick: () => { if (confirm("Leave this game and start a new one?")) { Store.local.del(SAVE); if (stopWatch) stopWatch(); S = null; startView(); } } }));
+    controls.append(h("button", { class: "btn btn-quiet", text: "New game", onclick: () => { if (confirm("Leave this game and start a new one?")) { Store.tab.del(SAVE); if (stopWatch) stopWatch(); S = null; startView(); } } }));
 
     app.append(h("header", { class: "hostbar" },
       h("div", { class: "brand" }, h("span", { class: "brand-mark", text: "TL" }), h("div", {}, h("span", { class: "brand-name", text: lab.title }), h("span", { class: "brand-sub", text: (solo() ? "Solo race" : "Teams") + (s.powerups ? " · Power-ups on" : "") }))),
@@ -479,7 +488,8 @@
   function boot() {
     const need = window.LAB_CONFIG && window.LAB_CONFIG.HOST_PIN_HASH;
     if (need && Store.local.get(PIN_KEY) !== window.LAB_CONFIG.HOST_PIN_HASH) return pinView();
-    const saved = Store.local.get(SAVE);
+    Store.local.del(SAVE);
+    const saved = Store.tab.get(SAVE);
     if (saved && saved.sessionId) open(saved.sessionId); else startView();
   }
   boot();

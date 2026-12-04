@@ -66,18 +66,23 @@
       async insert(table, row) { return chk(await sb.from(table).insert(row).select().single()); },
       async update(table, m, patch) { return chk(await sb.from(table).update(patch).match(m).select()); },
       async remove(table, m) { chk(await sb.from(table).delete().match(m)); },
-      watch(sessionId, cb) {
+      watch(sessionId, cb, opts) {
+        const always = opts && opts.alwaysPoll;
         let t = null; let live = false;
         const fire = () => { clearTimeout(t); t = setTimeout(cb, 120); };
         const ch = sb.channel("lab-" + sessionId + "-" + Math.random().toString(36).slice(2, 7));
         ["teams", "players"].forEach((table) =>
           ch.on("postgres_changes", { event: "*", schema: "public", table, filter: "session_id=eq." + sessionId }, fire));
         ch.on("postgres_changes", { event: "*", schema: "public", table: "sessions", filter: "id=eq." + sessionId }, fire);
-        ch.subscribe((status) => { live = status === "SUBSCRIBED"; });
-        // Safety net: poll fast if realtime is blocked, slow otherwise.
+        ch.subscribe((status) => { live = status === "SUBSCRIBED"; if (live) cb(); });
+        // Safety net: the host always polls every 3s; students poll fast only if live updates are blocked.
         let n = 0;
-        const poll = setInterval(() => { n++; if (!live || n % 5 === 0) cb(); }, 3000);
-        return () => { clearInterval(poll); sb.removeChannel(ch); };
+        const poll = setInterval(() => { n++; if (always || !live || n % 4 === 0) cb(); }, 3000);
+        // Catch up right away when the tab/window comes back into view.
+        const vis = () => { if (!document.hidden) cb(); };
+        document.addEventListener("visibilitychange", vis);
+        window.addEventListener("focus", vis);
+        return () => { clearInterval(poll); sb.removeChannel(ch); document.removeEventListener("visibilitychange", vis); window.removeEventListener("focus", vis); };
       },
     };
   }
@@ -134,6 +139,12 @@
   };
 
   // Per-device memory (wrapped: storage can throw on locked-down browsers).
+  // Per-tab memory: survives a refresh, cleared when the tab is closed.
+  Store.tab = {
+    get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del(k) { try { sessionStorage.removeItem(k); } catch (e) {} },
+  };
   Store.local = {
     get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },

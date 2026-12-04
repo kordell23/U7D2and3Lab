@@ -466,3 +466,5 @@ select.field option { background: var(--panel); }
 .steady .team, .steady .join-hero, .steady .brow, .steady .pod, .steady .chip,
 .steady .pslot, .steady .mate, .steady .hint, .steady .waitcard, .steady .lib-list li { animation: none !important; }
 .steady .seg.part::after, .steady .chip, .steady .mate { transition: none !important; }
+.leave-btn { white-space: nowrap; }
+@media (max-width: 640px) { .topbar .brand-name { display: none; } }

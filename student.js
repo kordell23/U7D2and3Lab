@@ -103,7 +103,7 @@
         } else if (!teamId) { err.textContent = "Pick your team."; btn.disabled = false; return; }
         row = await Store.insert("players", { session_id: session.id, name, team_id: teamId, done_section: -1, answers: {}, qstate: {}, score: 0, streak: 0, powerups: [], exit_done: false, kicked: false });
       }
-      Store.local.set(SAVE, { code: session.code, sessionId: session.id, playerId: row.id });
+      Store.tab.set(SAVE, { code: session.code, sessionId: session.id, playerId: row.id });
       start(session.id, row.id);
     } catch (e) {
       console.error(e); err.textContent = "Couldn't connect. Check your internet and try again."; btn.disabled = false;
@@ -118,7 +118,7 @@
       try {
         S = await Store.snapshot(sessionId);
         me = S.all.find((p) => p.id === playerId) || null;
-        if (!S.session || !me) { Store.local.del(SAVE); return joinView(null, "You were removed from the game. Join again with the code."); }
+        if (!S.session || !me) { Store.tab.del(SAVE); return joinView(null, "You were removed from the game. Join again with the code."); }
         if (!lab) lab = await Store.sessionLab(sessionId) || window.LABS[S.session.lab_id];
         if (!lab) return;
         render();
@@ -157,7 +157,7 @@
     if (!document.body.classList.contains("steady")) setTimeout(() => document.body.classList.add("steady"), 900);
     const s = S.session; const team = myTeam();
     document.body.classList.toggle("is-paused", s.status === "paused");
-    if (me.kicked) { Store.local.del(SAVE); return simple("removed", "You've been removed", "Ask your teacher if this was a mistake.", true); }
+    if (me.kicked) { Store.tab.del(SAVE); return simple("removed", "You've been removed", "Ask your teacher if this was a mistake.", true); }
     if (s.status === "ended") return endedView(team);
     if (!team) return simple("noteam", "You're in, " + first(me.name) + ".", "Your teacher is placing you on a team.");
     if (s.status === "lobby") return lobbyView(team);
@@ -170,7 +170,48 @@
       h("div", { class: "brand" }, h("span", { class: "brand-mark", text: "TL" }), h("span", { class: "brand-name", text: lab.title })),
       h("div", { class: "row" },
         h("div", { class: "pts-pill" }, h("span", { class: "pts-num", "data-pts": "1", text: String(me.score || 0) }), h("span", { text: "pts" })),
-        team && !solo() ? h("div", { class: "team-pill" }, h("span", { class: "gem g" + (team.idx % 10) }), h("span", { text: team.name })) : ""));
+        team && !solo() ? h("div", { class: "team-pill" }, h("span", { class: "gem g" + (team.idx % 10) }), h("span", { text: team.name })) : "",
+        homeOrLeave()));
+  }
+  // Finished or game over: "Home" just goes back to the join screen (keeps their results for the teacher).
+  // Still playing: "Leave game" takes them out of the game.
+  function homeOrLeave() {
+    if (!me || !S) return "";
+    const done = me.kicked || me.exit_done || S.session.status === "ended";
+    return done
+      ? h("button", { class: "btn btn-ghost sm leave-btn", type: "button", text: "Home", onclick: goHome })
+      : h("button", { class: "btn btn-quiet sm leave-btn", type: "button", text: "Leave game", onclick: confirmLeave });
+  }
+  function goHome() {
+    if (stopWatch) { stopWatch(); stopWatch = null; }
+    Store.tab.del(SAVE);
+    S = null; me = null; lab = null; roomState = null;
+    document.body.classList.remove("is-paused");
+    history.replaceState(null, "", location.pathname);
+    joinView(null, "");
+  }
+  function confirmLeave() {
+    const veil = h("div", { class: "modal-veil", onclick: (e) => { if (e.target === veil) veil.remove(); } },
+      h("div", { class: "modal" },
+        h("p", { class: "eyebrow", text: "Leave game" }),
+        h("h2", { class: "wait-title", text: "Are you sure?" }),
+        h("p", { class: "muted", text: "You'll lose your spot and your points. You can join again with the code, but you'll start over." }),
+        h("div", { class: "row", style: "justify-content:center;margin-top:20px" },
+          h("button", { class: "btn btn-ghost", type: "button", text: "Stay", onclick: () => veil.remove() }),
+          h("button", { class: "btn btn-gold", type: "button", text: "Leave", onclick: async () => { veil.remove(); await leaveGame(); } }))));
+    document.body.append(veil);
+  }
+  async function leaveGame() {
+    const leaving = me, team = myTeam(), wasSolo = solo();
+    if (stopWatch) { stopWatch(); stopWatch = null; }
+    Store.tab.del(SAVE);
+    try {
+      await Store.update("players", { id: leaving.id }, { kicked: true, team_id: null });
+      if (wasSolo && team) await Store.remove("teams", { id: team.id });
+    } catch (e) { console.error(e); }
+    S = null; me = null; lab = null; roomState = null;
+    document.body.classList.remove("is-paused");
+    joinView(null, "");
   }
   function updatePoints() { document.querySelectorAll("[data-pts]").forEach((el) => { el.textContent = String(me.score || 0); }); }
 
@@ -180,7 +221,7 @@
     app.innerHTML = "";
     app.append(topbar(null), h("main", { class: "stage center" },
       h("div", { class: "hold" }, h("div", { class: "pulse-ring" }), h("h1", { class: "display", text: title }), h("p", { class: "lede", text: sub }),
-        clear ? h("button", { class: "btn btn-ghost", text: "Back to join", onclick: () => joinView() }) : "")));
+        clear ? h("button", { class: "btn btn-ghost", text: "Back to home", onclick: goHome }) : "")));
   }
 
   function lobbyView(team) {
@@ -430,7 +471,8 @@
       h("p", { class: "lede", text: solo() ? `You're in ${ordinal(st.place)} place right now with ${st.score} points.` : `${team.name} is in ${ordinal(st.place)} place right now with ${st.score} points.` }),
       st.bonus ? h("p", { class: "muted", text: `Includes a +${st.bonus} finish bonus.` }) : "",
       h("p", { class: "muted", text: `Your points: ${me.score || 0}` }),
-      pdfButton(team, st))));
+      pdfButton(team, st),
+      h("div", {}, h("button", { class: "btn btn-ghost", type: "button", style: "margin-top:14px", text: "Back to home", onclick: goHome })))));
   }
   function pdfButton(team, st) {
     if (!me.exit_done || !window.Report) return "";
@@ -441,21 +483,23 @@
   function endedView(team) {
     const key = "ended";
     if (viewKey === key) return; viewKey = key;
-    Store.local.del(SAVE);
+    Store.tab.del(SAVE);
     app.innerHTML = "";
     const st = team ? standing(team) : null;
     app.append(topbar(team), h("main", { class: "stage center" }, h("div", { class: "hold" },
       h("p", { class: "eyebrow", text: "Game over" }),
       h("h1", { class: "display", text: st ? `${solo() ? "You" : team.name} finished ${ordinal(st.place)}` : "Thanks for playing" }),
       h("p", { class: "lede", text: `Your points: ${me.score || 0}` }),
-      pdfButton(team, st))));
+      pdfButton(team, st),
+      h("div", {}, h("button", { class: "btn btn-ghost", type: "button", style: "margin-top:14px", text: "Back to home", onclick: goHome })))));
   }
 
   // ---------- Boot ----------
   async function boot() {
     if (Store.mode === "demo") document.body.append(h("div", { class: "demo-flag", text: "Demo mode · add Supabase keys in config.js to go live" }));
     const params = new URLSearchParams(location.search);
-    const saved = Store.local.get(SAVE);
+    Store.local.del(SAVE); // clean up the old always-remember version
+    const saved = Store.tab.get(SAVE);
     const urlCode = (params.get("code") || "").toUpperCase();
     if (saved && (!urlCode || urlCode === saved.code)) {
       try {
@@ -463,7 +507,7 @@
         const s = await Store.list("sessions", { id: saved.sessionId }, "id,status");
         if (rows[0] && !rows[0].kicked && s[0] && s[0].status !== "ended") return start(saved.sessionId, saved.playerId);
       } catch (e) {}
-      Store.local.del(SAVE);
+      Store.tab.del(SAVE);
     }
     joinView({ code: urlCode });
   }

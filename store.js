@@ -4,7 +4,7 @@
   const cfg = window.LAB_CONFIG || {};
   const useSupabase = !!(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase);
 
-  const SESSION_COLS = "id,code,lab_id,status,mode,team_count,powerups,created_at";
+  const SESSION_COLS = "id,code,lab_id,status,mode,team_count,powerups,scare,scare_plan,scare_at,created_at";
   const uid = () =>
     (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
   const nowIso = () => new Date().toISOString();
@@ -49,8 +49,8 @@
         const db = read(); db[table] = db[table].filter((r) => !matches(r, m)); write(db);
       },
       async recent(sinceIso) {
-        return read().sessions.filter((x) => x.created_at >= sinceIso && x.status !== "ended")
-          .sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, 8).map((x) => { const y = Object.assign({}, x); delete y.lab; return y; });
+        return read().sessions.filter((x) => x.created_at >= sinceIso)
+          .sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, 40).map((x) => { const y = Object.assign({}, x); delete y.lab; return y; });
       },
       watch(sessionId, cb) {
         let t = null; const fn = () => { clearTimeout(t); t = setTimeout(cb, 60); };
@@ -67,11 +67,24 @@
     const chk = (res) => { if (res.error) throw res.error; return res.data; };
     return {
       mode: "live",
-      async list(table, m, cols) { return chk(await sb.from(table).select(cols || "*").match(m || {})); },
-      async recent(sinceIso) {
-        return chk(await sb.from("sessions").select(SESSION_COLS).gte("created_at", sinceIso).neq("status", "ended").order("created_at", { ascending: false }).limit(8));
+      async list(table, m, cols) {
+        const r = await sb.from(table).select(cols || "*").match(m || {});
+        // If the database is missing a newer column (update SQL not run yet), fall back to everything that exists.
+        if (r.error && cols && /column/i.test(r.error.message || "")) return chk(await sb.from(table).select("*").match(m || {}));
+        return chk(r);
       },
-      async insert(table, row) { return chk(await sb.from(table).insert(row).select().single()); },
+      async recent(sinceIso) {
+        let r = await sb.from("sessions").select(SESSION_COLS).gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(40);
+        if (r.error && /column/i.test(r.error.message || "")) r = await sb.from("sessions").select("id,code,lab_id,status,mode,created_at").gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(40);
+        return chk(r);
+      },
+      async insert(table, row) {
+        const r = await sb.from(table).insert(row).select().single();
+        if (r.error && table === "sessions" && "scare" in row && /scare/i.test(r.error.message || "")) {
+          const copy = Object.assign({}, row); delete copy.scare; return chk(await sb.from(table).insert(copy).select().single());
+        }
+        return chk(r);
+      },
       async update(table, m, patch) { return chk(await sb.from(table).update(patch).match(m).select()); },
       async remove(table, m) { chk(await sb.from(table).delete().match(m)); },
       watch(sessionId, cb, opts) {
@@ -110,7 +123,7 @@
     async createSession(opts) {
       for (let i = 0; i < 8; i++) {
         try {
-          return await driver.insert("sessions", { code: makeCode(), status: "lobby", lab_id: opts.labId, lab: opts.lab, mode: opts.mode, team_count: opts.teamCount, powerups: opts.powerups });
+          return await driver.insert("sessions", { code: makeCode(), status: "lobby", lab_id: opts.labId, lab: opts.lab, mode: opts.mode, team_count: opts.teamCount, powerups: opts.powerups, scare: !!opts.scare });
         } catch (e) { if (i === 7) throw e; }
       }
     },

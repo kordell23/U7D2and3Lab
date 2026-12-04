@@ -475,3 +475,18 @@ select.field option { background: var(--panel); }
 .fresh { font-size: 11px; color: var(--muted); letter-spacing: .04em; white-space: nowrap; }
 .fresh.stale { color: var(--bad); font-weight: 700; }
 .recent .lib-list li { flex-wrap: wrap; }
+/* deliberately boring */
+.plain-btn { font: 400 12px var(--ui); color: #77736c; background: transparent; border: 1px solid #2c2c30; border-radius: 4px; padding: 4px 8px; }
+.plain-btn:hover { color: #8f8a82; }
+.hist-list li { flex-wrap: wrap; }
+.lib.hist { margin-top: 22px; }
+
+/* Jump scare (single flash, no strobe) */
+.scare { position: fixed; inset: 0; z-index: 999; background: #000; display: grid; place-items: center; overflow: hidden; animation: scare-in .12s steps(1) both; }
+.scare::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 35%, rgba(140,0,0,.55) 100%); pointer-events: none; }
+.scare-fig { width: min(92vw, 92vh); animation: scare-lunge 2.1s cubic-bezier(.15,.9,.2,1) both, scare-shake .09s linear 0.15s 14; }
+.scare-fig svg { width: 100%; height: auto; display: block; }
+.scare.out { animation: fadeout .6s both; }
+@keyframes scare-in { 0% { opacity: 1; } }
+@keyframes scare-lunge { 0% { transform: scale(.35); opacity: 0; } 6% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1.45); opacity: 1; } }
+@keyframes scare-shake { 0% { translate: -10px 6px; } 50% { translate: 10px -6px; } 100% { translate: -6px 4px; } }

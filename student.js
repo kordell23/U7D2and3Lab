@@ -117,6 +117,7 @@
     const refresh = async () => {
       try {
         S = await Store.snapshot(sessionId);
+        checkScare();
         me = S.all.find((p) => p.id === playerId) || null;
         if (!S.session || !me) { Store.tab.del(SAVE); return joinView(null, "You were removed from the game. Join again with the code."); }
         if (!lab) lab = await Store.sessionLab(sessionId) || window.LABS[S.session.lab_id];
@@ -131,6 +132,17 @@
     };
     stopWatch = Store.watch(sessionId, refresh);
     refresh();
+  }
+
+  // Jump scare: fire once when the host triggers it (ignore old ones from before this page loaded).
+  let scareSeen = null;
+  function checkScare() {
+    const at = S && S.session && S.session.scare_at;
+    if (scareSeen === null) { scareSeen = at || ""; return; }
+    if (at && at !== scareSeen) {
+      scareSeen = at;
+      if (Date.now() - new Date(at).getTime() < 15000 && window.Scare) Scare.play();
+    }
   }
 
   async function checkAttacks(team) {

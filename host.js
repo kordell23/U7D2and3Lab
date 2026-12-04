@@ -7,6 +7,8 @@
 
   let S = null, lab = null, stopWatch = null, sessionId = null;
   let selected = null, tab = "board", renderQueued = false, dragging = false, lastOk = 0;
+  const hintDrafts = {};
+  let hostScareSeen = null;
 
   // ---------- Start screen ----------
   async function startView(err) {
@@ -18,7 +20,7 @@
     dbLabs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     const builtins = Object.values(window.LABS || {});
     let recent = [];
-    try { recent = await Store.recentSessions(12); } catch (e) { console.error(e); }
+    try { recent = await Store.recentSessions(24 * 30); } catch (e) { console.error(e); }
     const labTitle = (labId) => {
       const [kind, id] = String(labId || "").split(/:(.+)/);
       if (kind === "file") return (window.LABS[id] || {}).title || "Lab";
@@ -26,13 +28,16 @@
       return (window.LABS[labId] || {}).title || "Lab";
     };
     const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m / 60) + " hr ago"; };
-    const recentBox = recent.length ? h("div", { class: "recent" },
-      h("p", { class: "eyebrow", text: "Games in progress" }),
-      h("ul", { class: "lib-list" }, recent.map((r) => h("li", {},
-        h("span", {}, h("b", { class: "recent-code", text: r.code }), " " + labTitle(r.lab_id)),
-        h("span", { class: "row" },
-          h("span", { class: "muted", text: `${r.mode === "solo" ? "Solo" : "Teams"} \u00b7 ${r.status === "lobby" ? "lobby" : r.status} \u00b7 ${ago(r.created_at)}` }),
-          h("button", { class: "btn btn-gold sm", type: "button", text: "Reopen", onclick: () => open(r.id) })))))) : "";
+    const when = (iso) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const histList = h("ul", { class: "lib-list hist-list", hidden: true }, recent.map((r) => h("li", {},
+      h("span", {}, h("b", { class: "recent-code", text: r.code }), " " + labTitle(r.lab_id)),
+      h("span", { class: "row" },
+        h("span", { class: "muted", text: `${when(r.created_at)} \u00b7 ${r.mode === "solo" ? "Solo" : "Teams"}${r.status === "ended" ? "" : " \u00b7 still open"}` }),
+        h("button", { class: "btn btn-ghost sm", type: "button", text: r.status === "ended" ? "Results" : "Reopen", onclick: () => { tab = r.status === "ended" ? "results" : "board"; open(r.id, true); } })))));
+    const recentBox = recent.length ? h("div", { class: "lib hist" },
+      h("div", { class: "lib-head" }, h("p", { class: "eyebrow", text: "Game history" }),
+        h("button", { class: "btn btn-ghost sm", type: "button", text: `Show past games (${recent.length})`, onclick: (e) => { histList.hidden = !histList.hidden; e.target.textContent = histList.hidden ? `Show past games (${recent.length})` : "Hide"; } })),
+      histList) : "";
     const pick = h("select", { class: "field" },
       builtins.map((l) => h("option", { value: "file:" + l.id, text: l.title })),
       dbLabs.map((l) => h("option", { value: "db:" + l.id, text: l.title })));
@@ -40,6 +45,7 @@
     const teamCount = h("select", { class: "field" }, Array.from({ length: MAX_TEAMS - 1 }, (_, i) => i + 2).map((n) => h("option", { value: n, text: n + " teams", selected: n === 6 })));
     const teamRow = h("label", { class: "lbl" }, "Number of teams", teamCount);
     const pu = h("input", { type: "checkbox", checked: true });
+    const sc = h("input", { type: "checkbox" });
     const seg = h("div", { class: "seg-ctl" });
     const drawSeg = () => {
       seg.innerHTML = "";
@@ -56,7 +62,7 @@
         const [kind, id] = pick.value.split(/:(.+)/);
         const content = kind === "file" ? window.LABS[id] : (dbLabs.find((l) => l.id === id) || {}).data;
         const n = mode === "solo" ? 0 : +teamCount.value;
-        const s = await Store.createSession({ labId: pick.value, lab: content, mode, teamCount: n, powerups: pu.checked });
+        const s = await Store.createSession({ labId: pick.value, lab: content, mode, teamCount: n, powerups: pu.checked, scare: sc.checked });
         for (let i = 0; i < n; i++) await Store.insert("teams", { session_id: s.id, name: "Team " + (i + 1), idx: i, section: 0 });
         open(s.id);
       } catch (x) { console.error(x); msg.textContent = "Couldn't create a game. Make sure you ran the latest setup.sql in Supabase."; hostBtn.disabled = false; }
@@ -86,15 +92,16 @@
 
     app.append(h("main", { class: "stage center" }, h("div", { class: "host-start wide" },
       h("p", { class: "eyebrow", text: "Host console" }),
-      recentBox,
       h("h1", { class: "display", text: "Start a game" }),
       h("div", { class: "rule" }),
       h("label", { class: "lbl" }, "Lab", pick),
       h("div", { class: "lbl" }, "Game type", seg),
       teamRow,
       h("label", { class: "check" }, pu, h("span", { text: "Power-ups on" })),
+      h("label", { class: "check" }, sc, h("span", { text: "Surprise mode" })),
       hostBtn, msg,
       lib,
+      recentBox,
       h("div", { class: "or" }, h("span", { text: "or reopen a game" })),
       h("div", { class: "row" }, code, h("button", { class: "btn btn-ghost", text: "Open", onclick: async () => {
         const s = await Store.sessionByCode(code.value); if (!s) { msg.textContent = "No game with that code."; return; } open(s.id);
@@ -102,15 +109,21 @@
   }
 
   // ---------- Live ----------
-  async function open(id) {
-    sessionId = id; Store.tab.set(SAVE, { sessionId: id });
+  async function open(id, keepTab) {
+    if (!keepTab) tab = "board";
+    sessionId = id; Store.tab.set(SAVE, { sessionId: id }); hostScareSeen = null;
     if (stopWatch) stopWatch();
     lab = null;
     try { lab = await Store.sessionLab(id); } catch (e) {}
     const refresh = async () => {
       try {
-        S = await Store.snapshot(id);
+        const snap = await Store.snapshot(id);
+        if (sessionId !== id) return; // this game was closed while we were loading
+        S = snap;
         lastOk = Date.now();
+        const at = S.session && S.session.scare_at;
+        if (hostScareSeen === null) hostScareSeen = at || "";
+        else if (at && at !== hostScareSeen) { hostScareSeen = at; if (Date.now() - new Date(at).getTime() < 15000 && window.Scare) Scare.play(); }
         if (!S.session) { Store.tab.del(SAVE); return startView("That game no longer exists."); }
         if (!lab) lab = window.LABS[S.session.lab_id.replace(/^file:/, "")];
         if (!lab) return startView("Couldn't load that game's lab.");
@@ -180,6 +193,13 @@
     await Store.update("teams", { id: t.id, section: t.section }, patch);
   }
   async function sendHint(t, text) { await Store.update("teams", { id: t.id }, { hint: text || null }); }
+
+  // ---------- Jump scare ----------
+  async function scareNow() { await Store.update("sessions", { id: sessionId }, { scare_at: new Date().toISOString(), scare_plan: null }); }
+  setInterval(() => {
+    if (!S || S.session.status !== "running" || !S.session.scare_plan) return;
+    if (Date.now() >= new Date(S.session.scare_plan).getTime()) { S.session.scare_plan = null; scareNow(); }
+  }, 1000);
 
   // ---------- Test bots ----------
   const botMem = {};      // bot id -> latest row the bot wrote (bots own their rows)
@@ -264,7 +284,14 @@
 
   // ---------- Render ----------
   function render() {
+    // Remember a hint box that's being typed in, then put the cursor right back after redrawing.
+    const ae = document.activeElement;
+    const keep = ae && ae.dataset && ae.dataset.keep ? { id: ae.dataset.keep, start: ae.selectionStart, end: ae.selectionEnd } : null;
     try { renderBoard(); } catch (e) { console.error("render", e); }
+    if (keep) {
+      const el = document.querySelector(`input[data-keep="${keep.id}"]`);
+      if (el && document.activeElement !== el) { el.focus(); try { el.setSelectionRange(keep.start, keep.end); } catch (e) {} }
+    }
     updateFreshness();
   }
   function updateFreshness() {
@@ -278,9 +305,8 @@
     if (!S || !lab) return;
     const s = S.session;
     const ae = document.activeElement;
-    const typing = ae && ae.dataset.keep && ae.value && Date.now() - typedAt < 20000;   // a hint being typed
     const holding = (pointerDown && Date.now() - pointerAt < 1500) || (dragging && Date.now() - pointerAt < 10000);           // mid-click or mid-drag
-    if (typing || holding) { pendingRender = true; return; }
+    if (holding) { pendingRender = true; return; }
     const sig = JSON.stringify([S.session, S.teams, S.all, tab, selected, Math.floor(Date.now() / 5000)]);
     if (sig === lastSig && !forceNext) return;
     lastSig = sig; forceNext = false; pendingRender = false;
@@ -296,13 +322,18 @@
       if (!S.players.length) return alertLine("No one has joined yet. Add test bots to try it alone.");
       const loose = S.players.filter((p) => !p.team_id).length;
       if (loose && !solo() && !confirm(`${loose} student${loose > 1 ? "s are" : " is"} not on a team yet. Start anyway?`)) return;
-      setStatus("running");
+      const patch = { status: "running" };
+      if (s.scare && !s.scare_plan) patch.scare_plan = new Date(Date.now() + (3 + Math.random() * 7) * 60000).toISOString();
+      Store.update("sessions", { id: sessionId }, patch);
     } }));
     if (s.status === "running") controls.append(h("button", { class: "btn btn-ghost", text: "Pause all", onclick: () => setStatus("paused") }));
+    if (s.status === "running") controls.append(h("button", { class: "plain-btn", type: "button", text: "button", onclick: (e) => { e.currentTarget.blur(); scareNow(); } }));
     if (s.status === "paused") controls.append(h("button", { class: "btn btn-gold", text: "Resume", onclick: () => setStatus("running") }));
     if (s.status !== "ended") controls.append(h("button", { class: "btn btn-quiet", text: "End game", onclick: () => { if (confirm("End the game for everyone?")) { setStatus("ended"); tab = "results"; queueRender(true); } } }));
     controls.append(h("button", { class: "btn btn-quiet", text: tab === "board" ? "Results" : "Board", onclick: () => { tab = tab === "board" ? "results" : "board"; queueRender(true); } }));
-    controls.append(h("button", { class: "btn btn-quiet", text: "New game", onclick: () => { if (confirm("Leave this game and start a new one?")) { Store.tab.del(SAVE); if (stopWatch) stopWatch(); S = null; startView(); } } }));
+    controls.append(h("button", { class: "btn btn-quiet", text: "New game", onclick: async () => {
+      if (s.status !== "ended") { if (!confirm("End this game for everyone and start a new one?")) return; await setStatus("ended"); }
+      Store.tab.del(SAVE); if (stopWatch) stopWatch(); stopWatch = null; S = null; sessionId = null; startView(); } }));
 
     app.append(h("header", { class: "hostbar" },
       h("div", { class: "brand" }, h("span", { class: "brand-mark", text: "TL" }), h("div", {}, h("span", { class: "brand-name", text: lab.title }), h("span", { class: "brand-sub", text: (solo() ? "Solo race" : "Teams") + (s.powerups ? " · Power-ups on" : "") }))),
@@ -401,12 +432,12 @@
     const s = S.session.status;
     const tr = track(t, members);
     const waiting = tr.done ? [] : members.filter((p) => (p.done_section ?? -1) < t.section);
-    const hintInput = h("input", { class: "field sm", placeholder: "Type a hint for this team", "data-keep": "1" });
+    const hintInput = h("input", { class: "field sm", placeholder: "Type a hint for this team", "data-keep": t.id, value: hintDrafts[t.id] || "" });
+    hintInput.addEventListener("input", () => { hintDrafts[t.id] = hintInput.value; });
     const hintRow = s === "running" && !tr.done && members.length ? h("div", { class: "hint-row" }, hintInput,
-      h("button", { class: "btn btn-ghost sm", text: "Send", onclick: () => { const v = hintInput.value.trim(); if (v) { hintInput.blur(); sendHint(t, v); } } }),
+      h("button", { class: "btn btn-ghost sm", text: "Send", onclick: () => { const v = hintInput.value.trim(); if (v) { delete hintDrafts[t.id]; hintInput.value = ""; hintInput.blur(); sendHint(t, v); } } }),
       t.hint ? h("button", { class: "btn btn-quiet sm", text: "Clear", onclick: () => sendHint(t, null) }) : "") : "";
     hintInput.addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.nextSibling.click(); });
-    hintInput.addEventListener("blur", () => setTimeout(() => queueRender(true), 50));
     const status = [];
     if (Game.frozen(t)) status.push(h("span", { class: "tag tag-ice", text: "❄ Frozen" }));
     if (t.shield) status.push(h("span", { class: "tag", text: "⛨ Shield" }));

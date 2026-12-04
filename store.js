@@ -4,6 +4,7 @@
   const cfg = window.LAB_CONFIG || {};
   const useSupabase = !!(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase);
 
+  const SESSION_COLS = "id,code,lab_id,status,mode,team_count,powerups,created_at";
   const uid = () =>
     (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
   const nowIso = () => new Date().toISOString();
@@ -47,6 +48,10 @@
       async remove(table, m) {
         const db = read(); db[table] = db[table].filter((r) => !matches(r, m)); write(db);
       },
+      async recent(sinceIso) {
+        return read().sessions.filter((x) => x.created_at >= sinceIso && x.status !== "ended")
+          .sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, 8).map((x) => { const y = Object.assign({}, x); delete y.lab; return y; });
+      },
       watch(sessionId, cb) {
         let t = null; const fn = () => { clearTimeout(t); t = setTimeout(cb, 60); };
         listeners.add(fn); return () => listeners.delete(fn);
@@ -63,6 +68,9 @@
     return {
       mode: "live",
       async list(table, m, cols) { return chk(await sb.from(table).select(cols || "*").match(m || {})); },
+      async recent(sinceIso) {
+        return chk(await sb.from("sessions").select(SESSION_COLS).gte("created_at", sinceIso).neq("status", "ended").order("created_at", { ascending: false }).limit(8));
+      },
       async insert(table, row) { return chk(await sb.from(table).insert(row).select().single()); },
       async update(table, m, patch) { return chk(await sb.from(table).update(patch).match(m).select()); },
       async remove(table, m) { chk(await sb.from(table).delete().match(m)); },
@@ -93,7 +101,6 @@
   const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   const makeCode = () => Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
 
-  const SESSION_COLS = "id,code,lab_id,status,mode,team_count,powerups,created_at";
   const Store = {
     mode: driver.mode,
     uid,
@@ -111,6 +118,7 @@
       const rows = await driver.list("sessions", { id: sessionId }, "lab");
       return rows[0] ? rows[0].lab : null;
     },
+    async recentSessions(hours) { return driver.recent(new Date(Date.now() - hours * 3600e3).toISOString()); },
     async sessionByCode(code) {
       const rows = await driver.list("sessions", { code: (code || "").trim().toUpperCase() });
       return rows[0] || null;

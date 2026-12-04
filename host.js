@@ -6,7 +6,7 @@
   const BOT_NAMES = ["Bot Austin", "Bot Bowie", "Bot Crockett", "Bot Seguin", "Bot Travis", "Bot Houston", "Bot Lamar", "Bot Navarro", "Bot Zavala", "Bot Burnet", "Bot Rusk", "Bot Dickinson", "Bot Ruiz", "Bot Hays", "Bot Ross", "Bot Neff"];
 
   let S = null, lab = null, stopWatch = null, sessionId = null;
-  let selected = null, tab = "board", renderQueued = false, dragging = false;
+  let selected = null, tab = "board", renderQueued = false, dragging = false, lastOk = 0;
 
   // ---------- Start screen ----------
   async function startView(err) {
@@ -17,6 +17,22 @@
     try { dbLabs = await Store.list("labs", {}); } catch (e) { console.error(e); }
     dbLabs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     const builtins = Object.values(window.LABS || {});
+    let recent = [];
+    try { recent = await Store.recentSessions(12); } catch (e) { console.error(e); }
+    const labTitle = (labId) => {
+      const [kind, id] = String(labId || "").split(/:(.+)/);
+      if (kind === "file") return (window.LABS[id] || {}).title || "Lab";
+      if (kind === "db") return ((dbLabs.find((l) => l.id === id) || {}).title) || "Uploaded lab";
+      return (window.LABS[labId] || {}).title || "Lab";
+    };
+    const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m / 60) + " hr ago"; };
+    const recentBox = recent.length ? h("div", { class: "recent" },
+      h("p", { class: "eyebrow", text: "Games in progress" }),
+      h("ul", { class: "lib-list" }, recent.map((r) => h("li", {},
+        h("span", {}, h("b", { class: "recent-code", text: r.code }), " " + labTitle(r.lab_id)),
+        h("span", { class: "row" },
+          h("span", { class: "muted", text: `${r.mode === "solo" ? "Solo" : "Teams"} \u00b7 ${r.status === "lobby" ? "lobby" : r.status} \u00b7 ${ago(r.created_at)}` }),
+          h("button", { class: "btn btn-gold sm", type: "button", text: "Reopen", onclick: () => open(r.id) })))))) : "";
     const pick = h("select", { class: "field" },
       builtins.map((l) => h("option", { value: "file:" + l.id, text: l.title })),
       dbLabs.map((l) => h("option", { value: "db:" + l.id, text: l.title })));
@@ -70,6 +86,7 @@
 
     app.append(h("main", { class: "stage center" }, h("div", { class: "host-start wide" },
       h("p", { class: "eyebrow", text: "Host console" }),
+      recentBox,
       h("h1", { class: "display", text: "Start a game" }),
       h("div", { class: "rule" }),
       h("label", { class: "lbl" }, "Lab", pick),
@@ -93,6 +110,7 @@
     const refresh = async () => {
       try {
         S = await Store.snapshot(id);
+        lastOk = Date.now();
         if (!S.session) { Store.tab.del(SAVE); return startView("That game no longer exists."); }
         if (!lab) lab = window.LABS[S.session.lab_id.replace(/^file:/, "")];
         if (!lab) return startView("Couldn't load that game's lab.");
@@ -246,6 +264,17 @@
 
   // ---------- Render ----------
   function render() {
+    try { renderBoard(); } catch (e) { console.error("render", e); }
+    updateFreshness();
+  }
+  function updateFreshness() {
+    const el = document.getElementById("fresh"); if (!el || !lastOk) return;
+    const sec = Math.round((Date.now() - lastOk) / 1000);
+    el.className = "fresh" + (sec > 12 ? " stale" : "");
+    el.textContent = sec > 12 ? `Reconnecting\u2026 last update ${sec}s ago` : `Updated ${sec < 2 ? "just now" : sec + "s ago"}`;
+  }
+  setInterval(updateFreshness, 1000);
+  function renderBoard() {
     if (!S || !lab) return;
     const s = S.session;
     const ae = document.activeElement;
@@ -277,7 +306,7 @@
 
     app.append(h("header", { class: "hostbar" },
       h("div", { class: "brand" }, h("span", { class: "brand-mark", text: "TL" }), h("div", {}, h("span", { class: "brand-name", text: lab.title }), h("span", { class: "brand-sub", text: (solo() ? "Solo race" : "Teams") + (s.powerups ? " · Power-ups on" : "") }))),
-      h("div", { class: "status s-" + s.status }, h("span", { class: "status-dot" }), statusLabel),
+      h("div", { class: "status-wrap" }, h("div", { class: "status s-" + s.status }, h("span", { class: "status-dot" }), statusLabel), h("span", { id: "fresh", class: "fresh" })),
       controls));
     if (Store.mode === "demo") app.append(h("div", { class: "demo-flag inline", text: "Demo mode · only works in this browser." }));
     app.append(h("div", { class: "host-alert", id: "hostAlert", text: Date.now() < alertMsg.until ? alertMsg.text : "" }));
@@ -488,6 +517,8 @@
   function boot() {
     const need = window.LAB_CONFIG && window.LAB_CONFIG.HOST_PIN_HASH;
     if (need && Store.local.get(PIN_KEY) !== window.LAB_CONFIG.HOST_PIN_HASH) return pinView();
+    const legacy = Store.local.get(SAVE);
+    if (legacy && !Store.tab.get(SAVE)) Store.tab.set(SAVE, legacy);
     Store.local.del(SAVE);
     const saved = Store.tab.get(SAVE);
     if (saved && saved.sessionId) open(saved.sessionId); else startView();

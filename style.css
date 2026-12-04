@@ -468,3 +468,10 @@ select.field option { background: var(--panel); }
 .steady .seg.part::after, .steady .chip, .steady .mate { transition: none !important; }
 .leave-btn { white-space: nowrap; }
 @media (max-width: 640px) { .topbar .brand-name { display: none; } }
+.recent { margin: 4px 0 26px; padding: 16px 18px; border: 1px solid var(--gold-deep); border-radius: 16px; background: rgba(200,169,106,.06); }
+.recent .eyebrow { margin-bottom: 6px; }
+.recent-code { font: 600 20px var(--display); letter-spacing: .12em; color: var(--gold-2); margin-right: 6px; }
+.status-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.fresh { font-size: 11px; color: var(--muted); letter-spacing: .04em; white-space: nowrap; }
+.fresh.stale { color: var(--bad); font-weight: 700; }
+.recent .lib-list li { flex-wrap: wrap; }

@@ -538,3 +538,34 @@ select.field option, select.field optgroup { background: var(--panel); color: va
 .chip-s.on { border: 1px solid var(--gold); background: var(--gold); color: #1a1408; }
 .chip-s:hover { border-color: var(--gold); color: var(--gold-2); }
 .brow { grid-template-columns: 44px minmax(120px, 1.2fr) minmax(160px, 2fr) 96px 30px 80px 28px 28px; }
+.paste-area { margin-top: 10px; min-height: 140px; font: 13px/1.45 ui-monospace, Menlo, monospace; }
+
+/* Host start screen: desktop dashboard layout */
+.stage.dash { max-width: 1320px; padding: 40px 40px 80px; }
+.dash-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; padding-bottom: 22px; margin-bottom: 26px; border-bottom: 1px solid var(--line); animation: rise .6s var(--ease) both; }
+.dash-head .display { margin: 0; }
+.dash-head .eyebrow { margin-bottom: 10px; }
+.dash-head-r { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+.dash-head .course-tabs { margin: 0; min-width: 440px; }
+.dash-grid { display: grid; grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); gap: 26px; align-items: start; }
+.panel { padding: 28px 30px; border: 1px solid var(--line); border-radius: 22px; background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.01)); animation: rise .7s var(--ease) both; }
+.panel.setup { position: sticky; top: 24px; }
+.panel.setup .eyebrow { margin-bottom: 18px; }
+.setup-row { display: grid; grid-template-columns: 1fr; gap: 0; }
+.opt-row { display: flex; gap: 22px; flex-wrap: wrap; margin: 2px 0 20px; }
+.opt-row .check { margin: 0; }
+.panel.library .lib { margin-top: 0; padding-top: 0; border-top: 0; }
+.panel.library .lib.hist { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
+.panel.library .lib-list { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+@media (max-width: 1000px) {
+  .dash-grid { grid-template-columns: 1fr; }
+  .panel.setup { position: static; }
+  .dash-head-r { align-items: stretch; width: 100%; }
+  .dash-head .course-tabs { min-width: 0; }
+  .stage.dash { padding: 24px 16px 60px; }
+}
+.panel.library .lib-list li { align-items: center; }
+.panel.library .lib-list li > span:first-child { font-weight: 600; }
+.panel.library .lib-list li .row { flex-wrap: nowrap; white-space: nowrap; }
+.dash-head .course-tabs button { white-space: nowrap; padding: 10px 16px; }
+.dash-head .course-tabs { min-width: 0; }

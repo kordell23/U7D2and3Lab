@@ -84,10 +84,13 @@
 
   function signOut() { Store.local.del(TEACHER_KEY); me = null; Store.tab.del(SAVE); if (stopWatch) stopWatch(); stopWatch = null; S = null; sessionId = null; pickTeacherView(); }
 
-  const LAB_PROMPT = (courseName) => `You are building a lab file for "Barwise Live Labs," a team escape-room game for middle school ${courseName} students.
+  const LAB_PROMPT = (courseName) => `HOW TO DELIVER THIS (most important): Create the lab as a downloadable FILE named "lab.json" that the teacher can download with one click. Do NOT paste the code into the chat. If you truly cannot create files, put ONLY the JSON in a single code block with nothing before or after it, so the teacher can copy it in one piece.
+
+You are building a lab file for "Barwise Live Labs," a team escape-room game for middle school ${courseName} students.
 Use the attached slides/notes as the source. Write at a ${courseName.slice(0, 3)} grade reading level. Every answer must be findable in that room's reading. Be historically accurate.
 
-Return ONLY valid JSON (no commentary) in exactly this shape:
+The file must be valid JSON: double quotes, no comments, no trailing commas. The notes after "//" below are just explanations for you; do NOT include them in the file.
+Use exactly this shape:
 {
   "title": "Short catchy lab title",
   "subtitle": "Unit name · topic",
@@ -122,7 +125,9 @@ SPANISH (required, for English learners):
 - Every room also gets "es": { "title": "...", "reading": [ ["sentence 1", "sentence 2"], ["sentence 1", ...] ] }
   The Spanish reading is a list of paragraphs, and each paragraph is a list of sentences. Each Spanish paragraph must have EXACTLY the same number of sentences as the English paragraph, in the same order, one Spanish sentence per English sentence.
 - The lab also gets "es": { "title": "...", "subtitle": "..." }.
-Use clear Latin American Spanish at the same reading level.`;
+Use clear Latin American Spanish at the same reading level.
+
+REMEMBER: deliver it as a downloadable lab.json file, not as code in the chat.`;
 
   // ---------- Start screen ----------
   async function startView(err) {
@@ -185,11 +190,32 @@ Use clear Latin American Spanish at the same reading level.`;
     const fileIn = h("input", { type: "file", accept: ".json,application/json", hidden: true });
     const libMsg = h("p", { class: "lib-msg" });
     const uploadBox = h("div", { class: "upload-box", hidden: true });
+    // Accepts a file OR code pasted from an AI chat (strips ```json fences and any chatter around the JSON)
+    function parseLab(text) {
+      let t = String(text || "").trim().replace(/^\uFEFF/, "");
+      const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (fence) t = fence[1].trim();
+      const a = t.indexOf("{"), b = t.lastIndexOf("}");
+      if (a > 0 || (b >= 0 && b < t.length - 1)) t = t.slice(a, b + 1);
+      try { return JSON.parse(t); } catch (e) {
+        // Only if it doesn't read cleanly: drop "//" comment lines and trailing commas, then try again
+        return JSON.parse(t.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
+      }
+    }
+    const pasteArea = h("textarea", { class: "field field-area paste-area", placeholder: "Paste everything the AI wrote here (it's okay if there's extra text around the code)" });
+    const pasteBox = h("div", { class: "upload-box", hidden: true }, pasteArea,
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("button", { class: "btn btn-gold sm", type: "button", text: "Check lab", onclick: () => handleLab(pasteArea.value) }),
+        h("button", { class: "btn btn-quiet sm", type: "button", text: "Cancel", onclick: () => { pasteBox.hidden = true; pasteArea.value = ""; } })));
     fileIn.addEventListener("change", async () => {
       const f = fileIn.files[0]; fileIn.value = ""; if (!f) return;
-      libMsg.className = "lib-msg"; libMsg.textContent = "Checking…"; uploadBox.hidden = true;
+      handleLab(await f.text());
+    });
+    async function handleLab(text) {
+      libMsg.className = "lib-msg"; libMsg.textContent = "Checking\u2026"; uploadBox.hidden = true;
       let data;
-      try { data = JSON.parse(await f.text()); } catch (e) { libMsg.className = "lib-msg bad"; libMsg.textContent = "That file isn't a lab file (couldn't read it). If an AI made it, make sure you copied only the JSON."; return; }
+      try { data = parseLab(text); } catch (e) { libMsg.className = "lib-msg bad"; libMsg.textContent = "Couldn't read that as a lab. Make sure you copied ALL of what the AI wrote, from the first { to the last }. If it got cut off, tell the AI \u201cfinish the file\u201d and copy it again."; return; }
+      pasteBox.hidden = true; pasteArea.value = "";
       const problems = Game.validateLab(data);
       if (problems.length) { libMsg.className = "lib-msg bad"; libMsg.textContent = "Problems: " + problems.slice(0, 4).join(" "); return; }
       libMsg.textContent = `“${data.title}” looks good. Which unit is it for?`;
@@ -202,19 +228,20 @@ Use clear Latin American Spanish at the same reading level.`;
           catch (e) { console.error(e); libMsg.className = "lib-msg bad"; libMsg.textContent = "Couldn't save the lab. Make sure update-v4.sql was run."; }
         } })));
       uploadBox.hidden = false; unitIn.focus();
-    });
+    }
     const promptNote = h("p", { class: "lib-msg", hidden: true });
     const lib = h("div", { class: "lib" },
       h("div", { class: "lib-head" }, h("p", { class: "eyebrow", text: `${COURSES[course]} labs` }),
         h("div", { class: "row" },
           h("button", { class: "btn btn-quiet sm", type: "button", text: "Copy AI lab prompt", onclick: async () => {
             const text = LAB_PROMPT(COURSES[course]);
-            try { await navigator.clipboard.writeText(text); promptNote.textContent = "Copied. Paste it into Claude (or another AI) with your slides attached. Save what it gives back as a .json file and add it here."; }
+            try { await navigator.clipboard.writeText(text); promptNote.textContent = "Copied. Paste it into Claude (or another AI) with your slides attached. If it gives you a file, use + Add lab file. If it writes code in the chat instead, copy all of it and use Paste lab code."; }
             catch (e) { promptNote.textContent = "Couldn't copy automatically. Select the text below and copy it."; promptNote.append(h("textarea", { class: "field field-area", readonly: true, text: text })); }
             promptNote.hidden = false;
           } }),
+          h("button", { class: "btn btn-ghost sm", type: "button", text: "Paste lab code", onclick: () => { pasteBox.hidden = false; pasteArea.focus(); } }),
           h("button", { class: "btn btn-ghost sm", type: "button", text: "+ Add lab file", onclick: () => fileIn.click() }))),
-      fileIn, libMsg, uploadBox, promptNote,
+      fileIn, pasteBox, libMsg, uploadBox, promptNote,
       units.map((u) => h("div", { class: "unit-block" },
         h("p", { class: "unit-name", text: u }),
         h("ul", { class: "lib-list" }, mine.filter((l) => l.unit === u).map((l) => h("li", {}, h("span", { text: l.title }), h("span", { class: "row" },
@@ -225,27 +252,33 @@ Use clear Latin American Spanish at the same reading level.`;
     const courseTabs = myCourses().length > 1 || isAdmin() ? h("div", { class: "seg-ctl course-tabs" },
       (isAdmin() ? Object.keys(COURSES) : myCourses()).map((c) => h("button", { type: "button", class: c === course ? "on" : "", text: COURSES[c], onclick: () => { course = c; startView(); } }))) : "";
 
-    app.append(h("main", { class: "stage center" }, h("div", { class: "host-start wide" },
-      h("div", { class: "who" },
-        h("p", { class: "eyebrow", text: `${me.name} · ${myCourses().map((c) => COURSES[c]).join(" & ")}` }),
-        h("div", { class: "row" },
-          isAdmin() ? h("button", { class: "btn btn-quiet sm", type: "button", text: "Admin", onclick: adminView }) : "",
-          h("button", { class: "btn btn-quiet sm", type: "button", text: "Switch teacher", onclick: signOut }))),
-      h("h1", { class: "display", text: "Start a game" }),
-      courseTabs,
-      h("div", { class: "rule" }),
-      h("label", { class: "lbl" }, "Lab", pick),
-      h("div", { class: "lbl" }, "Game type", seg),
-      teamRow,
+    // Desktop layout: top bar with teacher + grade tabs, then setup (left) and library/history (right)
+    const toggles = h("div", { class: "opt-row" },
       h("label", { class: "check" }, pu, h("span", { text: "Power-ups on" })),
-      h("label", { class: "check" }, sc, h("span", { text: "Surprise mode" })),
-      hostBtn, msg,
-      lib,
-      recentBox,
-      h("div", { class: "or" }, h("span", { text: "or reopen a game" })),
-      h("div", { class: "row" }, code, h("button", { class: "btn btn-ghost", text: "Open", onclick: async () => {
-        const s = await Store.sessionByCode(code.value); if (!s) { msg.textContent = "No game with that code."; return; } open(s.id);
-      } })))));
+      h("label", { class: "check" }, sc, h("span", { text: "Surprise mode" })));
+    const setupRow = h("div", { class: "setup-row" }, h("div", { class: "lbl" }, "Game type", seg), teamRow);
+    app.append(h("main", { class: "stage dash" },
+      h("header", { class: "dash-head" },
+        h("div", {},
+          h("p", { class: "eyebrow", text: `${me.name} \u00b7 ${myCourses().map((c) => COURSES[c]).join(" & ")}` }),
+          h("h1", { class: "display", text: "Start a game" })),
+        h("div", { class: "dash-head-r" },
+          courseTabs,
+          h("div", { class: "row" },
+            isAdmin() ? h("button", { class: "btn btn-quiet sm", type: "button", text: "Admin", onclick: adminView }) : "",
+            h("button", { class: "btn btn-quiet sm", type: "button", text: "Switch teacher", onclick: signOut })))),
+      h("div", { class: "dash-grid" },
+        h("section", { class: "panel setup" },
+          h("p", { class: "eyebrow", text: "New game" }),
+          h("label", { class: "lbl" }, "Lab", pick),
+          setupRow,
+          toggles,
+          hostBtn, msg,
+          h("div", { class: "or" }, h("span", { text: "or reopen a game" })),
+          h("div", { class: "row" }, code, h("button", { class: "btn btn-ghost", text: "Open", onclick: async () => {
+            const s = await Store.sessionByCode(code.value); if (!s) { msg.textContent = "No game with that code."; return; } open(s.id);
+          } }))),
+        h("section", { class: "panel library" }, lib, recentBox))));
   }
 
   // ---------- Admin (Dorman) ----------

@@ -1,4 +1,4 @@
-# Team Learning Lab
+# Barwise Live Labs
 
 Students: the main page. Teachers: "Teacher login" on the main page (or /host), PIN required.
 
@@ -24,3 +24,10 @@ Skip, Rewind (another team back 1 question), Freeze (another team, 15s), Shield,
 ## Adding labs
 Ask Claude for a new lab file (.json). On the host start screen, click "+ Add lab file" and pick it.
 It is checked, saved to your database, and shows up in the Lab list.
+
+## Department setup (v4)
+- Run update-v4.sql once. It adds the teacher list, labs by grade, and teacher-owned games.
+- Teachers: department password, tap your name, make a 4-digit PIN the first time.
+- Each teacher only sees their own grade's labs and their own game history.
+- Dorman is admin: Admin button = add/remove teachers, reset PINs, move/delete labs, see all games.
+- "Copy AI lab prompt" gives teachers a prompt to make their own lab files with any AI.

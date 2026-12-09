@@ -4,7 +4,7 @@
   const cfg = window.LAB_CONFIG || {};
   const useSupabase = !!(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase);
 
-  const SESSION_COLS = "id,code,lab_id,status,mode,team_count,powerups,scare,scare_plan,scare_at,created_at";
+  const SESSION_COLS = "id,code,lab_id,status,mode,team_count,powerups,scare,scare_plan,scare_at,teacher_id,simplify,created_at";
   const uid = () =>
     (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
   const nowIso = () => new Date().toISOString();
@@ -20,7 +20,7 @@
       let db;
       try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
       db = db || {};
-      ["sessions", "teams", "players", "labs"].forEach((t) => { db[t] = db[t] || []; });
+      ["sessions", "teams", "players", "labs", "teachers"].forEach((t) => { db[t] = db[t] || []; });
       return db;
     };
     const write = (db) => {
@@ -48,8 +48,8 @@
       async remove(table, m) {
         const db = read(); db[table] = db[table].filter((r) => !matches(r, m)); write(db);
       },
-      async recent(sinceIso) {
-        return read().sessions.filter((x) => x.created_at >= sinceIso)
+      async recent(sinceIso, teacherId) {
+        return read().sessions.filter((x) => x.created_at >= sinceIso && (!teacherId || x.teacher_id === teacherId))
           .sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, 40).map((x) => { const y = Object.assign({}, x); delete y.lab; return y; });
       },
       watch(sessionId, cb) {
@@ -73,15 +73,17 @@
         if (r.error && cols && /column/i.test(r.error.message || "")) return chk(await sb.from(table).select("*").match(m || {}));
         return chk(r);
       },
-      async recent(sinceIso) {
-        let r = await sb.from("sessions").select(SESSION_COLS).gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(40);
-        if (r.error && /column/i.test(r.error.message || "")) r = await sb.from("sessions").select("id,code,lab_id,status,mode,created_at").gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(40);
+      async recent(sinceIso, teacherId) {
+        let q = sb.from("sessions").select(SESSION_COLS).gte("created_at", sinceIso);
+        if (teacherId) q = q.eq("teacher_id", teacherId);
+        let r = await q.order("created_at", { ascending: false }).limit(60);
+        if (r.error && /column/i.test(r.error.message || "")) r = await sb.from("sessions").select("id,code,lab_id,status,mode,created_at").gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(60);
         return chk(r);
       },
       async insert(table, row) {
         const r = await sb.from(table).insert(row).select().single();
-        if (r.error && table === "sessions" && "scare" in row && /scare/i.test(r.error.message || "")) {
-          const copy = Object.assign({}, row); delete copy.scare; return chk(await sb.from(table).insert(copy).select().single());
+        if (r.error && table === "sessions" && /column/i.test(r.error.message || "")) {
+          const copy = Object.assign({}, row); delete copy.scare; delete copy.teacher_id; delete copy.simplify; return chk(await sb.from(table).insert(copy).select().single());
         }
         return chk(r);
       },
@@ -123,7 +125,7 @@
     async createSession(opts) {
       for (let i = 0; i < 8; i++) {
         try {
-          return await driver.insert("sessions", { code: makeCode(), status: "lobby", lab_id: opts.labId, lab: opts.lab, mode: opts.mode, team_count: opts.teamCount, powerups: opts.powerups, scare: !!opts.scare });
+          return await driver.insert("sessions", { code: makeCode(), status: "lobby", lab_id: opts.labId, lab: opts.lab, mode: opts.mode, team_count: opts.teamCount, powerups: opts.powerups, scare: !!opts.scare, teacher_id: opts.teacherId || null, simplify: opts.simplify || "picked" });
         } catch (e) { if (i === 7) throw e; }
       }
     },
@@ -131,7 +133,7 @@
       const rows = await driver.list("sessions", { id: sessionId }, "lab");
       return rows[0] ? rows[0].lab : null;
     },
-    async recentSessions(hours) { return driver.recent(new Date(Date.now() - hours * 3600e3).toISOString()); },
+    async recentSessions(hours, teacherId) { return driver.recent(new Date(Date.now() - hours * 3600e3).toISOString(), teacherId); },
     async sessionByCode(code) {
       const rows = await driver.list("sessions", { code: (code || "").trim().toUpperCase() });
       return rows[0] || null;

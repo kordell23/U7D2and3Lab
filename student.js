@@ -63,7 +63,7 @@
     }
     code.addEventListener("input", () => { code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); lookup(); });
     const form = h("form", { class: "join-card", onsubmit: (e) => { e.preventDefault(); join(found, code.value, name.value, teamSel.value, false, err, extra, btn); } },
-      h("p", { class: "eyebrow", text: "Team Learning Lab" }),
+      h("p", { class: "eyebrow", text: "Barwise Live Labs" }),
       h("h1", { class: "display", text: "Join your class" }),
       h("label", { class: "lbl" }, "Game code", code),
       h("label", { class: "lbl" }, "Your name", name),
@@ -272,7 +272,8 @@
     const readingHost = h("div", { class: "reading" });
     const exhibit = h("article", { class: "exhibit" },
       h("p", { class: "eyebrow", text: room.kicker + " · of " + ROMAN[lab.rooms.length - 1] }),
-      h("h1", { class: "room-title", text: room.title }),
+      h("h1", { class: "room-title", text: UI.loc(room, "title") }),
+      readingTools(room),
       h("div", { class: "rule" }),
       readingHost);
     const sents = renderReading(room, readingHost);
@@ -290,6 +291,24 @@
     drawQuestions();
   }
 
+  const canSimplify = () => false; // Simplify removed (doesn't fit a live team game)
+  function simplifyQ(qid) {
+    const qs = Object.assign({}, me.qstate || {}); qs[qid] = Object.assign({}, qs[qid], { s: 1 });
+    me.qstate = qs; save({ qstate: qs }); drawQuestions();
+  }
+  // Listen / Spanish controls for the reading itself
+  function readingTools(room) {
+    const t = UI.T();
+    const listen = h("button", { class: "tool", type: "button", onclick: () => {
+      const txt = [...document.querySelectorAll(".reading .sent")].map((e) => e.textContent.replace(/^\S*\s/, (m) => m)).join(" ");
+      UI.speak(txt, listen);
+    } }, h("span", { class: "tool-i", text: "\u{1F50A}" }), h("span", { class: "tool-t", text: UI.lang === "es" ? "Escuchar la lectura" : "Listen to the reading" }));
+    const langB = h("button", { class: "tool tool-lang", type: "button", onclick: () => UI.setLang(UI.lang === "es" ? "en" : "es") },
+      h("span", { class: "tool-i", text: UI.lang === "es" ? "EN" : "ES" }), h("span", { class: "tool-t", text: t.lang }));
+    return h("div", { class: "q-tools reading-tools" }, listen, langB);
+  }
+  UI.onLang(() => { if (S && me) { viewKey = ""; roomState = null; render(); } });
+
   function drawQuestions() {
     const R = roomState; R.qcol.innerHTML = ""; R.active = null;
     let activeShown = false;
@@ -302,6 +321,7 @@
           seed: me.id, lockout: LOCKOUT, state: (me.qstate || {})[q.id],
           reading: { sents: R.sents, roomEl: R.exhibit },
           onCorrect: solved, onMiss: missed, onHint: hinted,
+          simplified: !!((me.qstate || {})[q.id] || {}).s, canSimplify: canSimplify(), onSimplify: simplifyQ,
           isFrozen: () => Game.frozen(myTeam()),
         }, i + 1).el;
         card.classList.add("q-active", "enter");
@@ -387,6 +407,10 @@
   let freezeTimer = null;
   function updateRoomLive(team, sec) {
     const R = roomState; if (!R || !team) return;
+    // Teacher turned Simplify on/off for this student: redraw the questions so the button shows up now
+    const cs = canSimplify();
+    if (R.canSimp === undefined) R.canSimp = cs;
+    else if (R.canSimp !== cs) { R.canSimp = cs; drawQuestions(); }
     updatePoints();
     drawPowers();
     const list = mates();
@@ -443,7 +467,9 @@
     app.innerHTML = "";
     window.scrollTo(0, 0);
     if (!lab.exit || !lab.exit.length) { saveExit({}); return; }
-    const cards = lab.exit.map((q, i) => renderQuestion(q, { exit: true, seed: me.id, reading: { sents: [], roomEl: document.body } }, i + 1));
+    const exitCtx = (i, simplified) => ({ exit: true, seed: me.id, reading: { sents: [], roomEl: document.body }, canSimplify: canSimplify(), simplified,
+      onSimplify: (qid, oldCard) => { const n = renderQuestion(lab.exit[i], exitCtx(i, true), i + 1); cards[i] = n; oldCard.replaceWith(n.el); } });
+    const cards = lab.exit.map((q, i) => renderQuestion(q, exitCtx(i, false), i + 1));
     const err = h("p", { class: "form-err" });
     const btn = h("button", { class: "btn btn-gold btn-lg", type: "button", text: "Submit exit ticket" });
     btn.addEventListener("click", async () => {

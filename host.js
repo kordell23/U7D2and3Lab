@@ -10,37 +10,151 @@
   const hintDrafts = {};
   let hostScareSeen = null;
 
+  // ---------- Department ----------
+  const COURSES = { "6": "6th World Cultures", "7": "7th Texas History", "8": "8th U.S. History" };
+  const TEACHER_KEY = "teamlab_teacher";
+  const DEFAULT_TEACHERS = [
+    ["Chartier", ["6"]], ["Skeeler", ["6", "7"]], ["Thorne", ["6"]], ["Jumper", ["6"]],
+    ["Dorman", ["7"], true], ["Wilkinson", ["7"]],
+    ["Burross", ["8"]], ["Picht", ["8"]], ["Wood", ["8"]],
+  ];
+  let me = null;           // signed-in teacher row
+  let course = null;       // course currently shown
+  const isAdmin = () => !!(me && me.is_admin);
+  const myCourses = () => (me && Array.isArray(me.courses) ? me.courses : []).filter((c) => COURSES[c]);
+
+  async function loadTeachers() {
+    let list = [];
+    try { list = await Store.list("teachers", {}); } catch (e) { console.error(e); return null; }
+    if (!list.length && Store.mode === "demo") {
+      for (const [name, courses, admin] of DEFAULT_TEACHERS) await Store.insert("teachers", { name, courses, is_admin: !!admin, pin_hash: null });
+      list = await Store.list("teachers", {});
+    }
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async function pickTeacherView(err) {
+    app.innerHTML = "";
+    const list = await loadTeachers();
+    if (!list) return app.append(h("main", { class: "stage center" }, h("div", { class: "host-start" },
+      h("h1", { class: "display", text: "Almost ready" }),
+      h("p", { class: "lede", text: "The teacher list isn't set up yet. Run update-v4.sql in Supabase, then refresh this page." }))));
+    const groups = Object.keys(COURSES).map((c) => [c, list.filter((t) => (t.courses || []).includes(c))]);
+    app.append(h("main", { class: "stage center" }, h("div", { class: "picker" },
+      h("p", { class: "eyebrow", text: "Barwise Live Labs" }),
+      h("h1", { class: "display", text: "Who's hosting?" }),
+      err ? h("p", { class: "form-err", text: err }) : "",
+      groups.map(([c, ts]) => ts.length ? h("section", { class: "pick-group" },
+        h("p", { class: "eyebrow", text: COURSES[c] }),
+        h("div", { class: "pick-grid" }, ts.map((t) => h("button", { class: "pick-card", type: "button", onclick: () => pinFor(t) },
+          h("span", { class: "pick-name", text: t.name }),
+          h("span", { class: "muted", text: t.pin_hash ? "Enter PIN" : "Set up your PIN" }))))) : ""))));
+  }
+
+  function pinFor(t) {
+    app.innerHTML = "";
+    const setting = !t.pin_hash;
+    const a1 = h("input", { class: "field field-code", type: "password", inputmode: "numeric", maxlength: "4", placeholder: "••••", autocomplete: "off" });
+    const a2 = h("input", { class: "field field-code", type: "password", inputmode: "numeric", maxlength: "4", placeholder: "••••", autocomplete: "off" });
+    [a1, a2].forEach((x) => x.addEventListener("input", () => { x.value = x.value.replace(/\D/g, ""); }));
+    const msg = h("p", { class: "form-err" });
+    const form = h("form", { class: "host-start", onsubmit: async (e) => {
+      e.preventDefault();
+      if (!/^\d{4}$/.test(a1.value)) { msg.textContent = "Use 4 numbers."; return; }
+      const hash = await sha(t.id + ":" + a1.value);
+      if (setting) {
+        if (a1.value !== a2.value) { msg.textContent = "Those don't match. Try again."; a2.value = ""; a2.focus(); return; }
+        try { await Store.update("teachers", { id: t.id }, { pin_hash: hash }); } catch (x) { msg.textContent = "Couldn't save. Try again."; return; }
+      } else if (hash !== t.pin_hash) { msg.textContent = "Wrong PIN."; a1.value = ""; a1.focus(); return; }
+      Store.local.set(TEACHER_KEY, { id: t.id, ok: hash });
+      me = Object.assign({}, t, { pin_hash: hash }); course = myCourses()[0] || "7";
+      startView();
+    } },
+      h("p", { class: "eyebrow", text: setting ? "First time? Make a 4-digit PIN" : "Welcome back" }),
+      h("h1", { class: "display", text: t.name }),
+      h("div", { class: "rule" }),
+      h("label", { class: "lbl" }, setting ? "New PIN" : "Your PIN", a1),
+      setting ? h("label", { class: "lbl" }, "Type it again", a2) : "",
+      msg,
+      h("button", { class: "btn btn-gold btn-lg", type: "submit", text: setting ? "Save PIN" : "Continue" }),
+      h("button", { class: "btn btn-quiet", type: "button", style: "margin-top:12px;width:100%", text: "Not you? Go back", onclick: () => pickTeacherView() }));
+    app.append(h("main", { class: "stage center" }, form));
+    a1.focus();
+  }
+
+  function signOut() { Store.local.del(TEACHER_KEY); me = null; Store.tab.del(SAVE); if (stopWatch) stopWatch(); stopWatch = null; S = null; sessionId = null; pickTeacherView(); }
+
+  const LAB_PROMPT = (courseName) => `You are building a lab file for "Barwise Live Labs," a team escape-room game for middle school ${courseName} students.
+Use the attached slides/notes as the source. Write at a ${courseName.slice(0, 3)} grade reading level. Every answer must be findable in that room's reading. Be historically accurate.
+
+Return ONLY valid JSON (no commentary) in exactly this shape:
+{
+  "title": "Short catchy lab title",
+  "subtitle": "Unit name · topic",
+  "rooms": [            // 5 rooms
+    {
+      "kicker": "Room I",            // Room I, Room II, Room III, Room IV, Room V
+      "title": "Room title",
+      "reading": ["Paragraph 1 (2-4 sentences)", "Paragraph 2", "Paragraph 3"],
+      "questions": [ ...3 questions, mixed types... ]
+    }
+  ],
+  "exit": [             // exactly 3, in this order: easy recall, medium understanding, hard written analysis
+    { "id": "x1", "level": "Approaches", "type": "mc", "prompt": "...", "options": ["right answer", "wrong", "wrong", "wrong"], "answer": 0 },
+    { "id": "x2", "level": "Meets", "type": "mc", "prompt": "...", "options": ["...", "...", "...", "..."], "answer": 0 },
+    { "id": "x3", "level": "Masters", "type": "response", "prompt": "Explain/analyze... Use evidence from the lab." }
+  ]
+}
+
+Question types (every question needs a unique "id" like "r1q1" and a short "hint" that points to where the answer is without giving it away):
+- Multiple choice: { "id": "r1q1", "type": "mc", "prompt": "...", "options": ["A","B","C","D"], "answer": 0, "hint": "..." }   ("answer" = index of the right option)
+- Select all: { "type": "multi", "prompt": "Select ALL that...", "options": [...5-6 options], "answer": [0,2,3], "hint": "..." }
+- Short answer: { "type": "text", "prompt": "...", "accept": ["main answer", "other accepted spellings"], "placeholder": "Type your answer", "hint": "..." }
+- Put in order: { "type": "order", "prompt": "Put these in order from FIRST (top) to LAST (bottom).", "items": ["first", "second", "third", "fourth"], "hint": "..." }   (items listed in the CORRECT order; dates for each must appear in the reading)
+- Matching: { "type": "match", "prompt": "Match each term to what it means.", "pairs": [["term","meaning"], ["term","meaning"], ["term","meaning"], ["term","meaning"]], "hint": "..." }
+- Highlight the text: { "type": "highlight", "prompt": "Annotate it: tap the sentence that...", "find": ["exact words copied from ONE sentence of this room's reading"], "tag": "2-3 word label", "hint": "..." }
+
+Rules: Use at least one "highlight" question in most rooms. Mix the other types. Do NOT use any other types. The "find" text must be copied exactly, character for character, from a single sentence in that room's reading. Multiple choice answers should not be guessable from length. Do not include the word "map".
+
+SPANISH (required, for English learners):
+- Every question also gets "es": the Spanish version, with the SAME structure and SAME order as English:
+  "es": { "prompt": "...", "hint": "...", "options": [...] (same order), "items": [...] (same order), "pairs": [[...],[...]] (same order), "tag": "...", "placeholder": "...", "accept": ["Spanish answers"] } (include only the fields that question has)
+- Every room also gets "es": { "title": "...", "reading": [ ["sentence 1", "sentence 2"], ["sentence 1", ...] ] }
+  The Spanish reading is a list of paragraphs, and each paragraph is a list of sentences. Each Spanish paragraph must have EXACTLY the same number of sentences as the English paragraph, in the same order, one Spanish sentence per English sentence.
+- The lab also gets "es": { "title": "...", "subtitle": "..." }.
+Use clear Latin American Spanish at the same reading level.`;
+
   // ---------- Start screen ----------
   async function startView(err) {
     tab = "board";
     document.body.classList.remove("steady");
+    if (!me) return pickTeacherView();
+    if (!course || (!myCourses().includes(course) && !isAdmin())) course = myCourses()[0] || "7";
     app.innerHTML = "";
     let dbLabs = [];
     try { dbLabs = await Store.list("labs", {}); } catch (e) { console.error(e); }
     dbLabs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     const builtins = Object.values(window.LABS || {});
+    const all = builtins.map((l) => ({ key: "file:" + l.id, title: l.title, course: l.course || "7", unit: l.unit || "Other", rooms: l.rooms.length, data: l, builtin: true }))
+      .concat(dbLabs.map((l) => ({ key: "db:" + l.id, id: l.id, title: l.title, course: l.course || (l.data && l.data.course) || "7", unit: l.unit || (l.data && l.data.unit) || "Other", rooms: ((l.data || {}).rooms || []).length, data: l.data, added_by: l.added_by })));
+    const mine = all.filter((l) => l.course === course);
+    const units = [...new Set(mine.map((l) => l.unit))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
     let recent = [];
-    try { recent = await Store.recentSessions(24 * 30); } catch (e) { console.error(e); }
-    const labTitle = (labId) => {
-      const [kind, id] = String(labId || "").split(/:(.+)/);
-      if (kind === "file") return (window.LABS[id] || {}).title || "Lab";
-      if (kind === "db") return ((dbLabs.find((l) => l.id === id) || {}).title) || "Uploaded lab";
-      return (window.LABS[labId] || {}).title || "Lab";
-    };
-    const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m / 60) + " hr ago"; };
+    try { recent = await Store.recentSessions(24 * 60, me.id); } catch (e) { console.error(e); }
+    const labTitle = (labId) => (all.find((l) => l.key === labId) || {}).title || (window.LABS[labId] || {}).title || "Lab";
     const when = (iso) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     const histList = h("ul", { class: "lib-list hist-list", hidden: true }, recent.map((r) => h("li", {},
       h("span", {}, h("b", { class: "recent-code", text: r.code }), " " + labTitle(r.lab_id)),
       h("span", { class: "row" },
-        h("span", { class: "muted", text: `${when(r.created_at)} \u00b7 ${r.mode === "solo" ? "Solo" : "Teams"}${r.status === "ended" ? "" : " \u00b7 still open"}` }),
+        h("span", { class: "muted", text: `${when(r.created_at)} · ${r.mode === "solo" ? "Solo" : "Teams"}${r.status === "ended" ? "" : " · still open"}` }),
         h("button", { class: "btn btn-ghost sm", type: "button", text: r.status === "ended" ? "Results" : "Reopen", onclick: () => { tab = r.status === "ended" ? "results" : "board"; open(r.id, true); } })))));
-    const recentBox = recent.length ? h("div", { class: "lib hist" },
-      h("div", { class: "lib-head" }, h("p", { class: "eyebrow", text: "Game history" }),
-        h("button", { class: "btn btn-ghost sm", type: "button", text: `Show past games (${recent.length})`, onclick: (e) => { histList.hidden = !histList.hidden; e.target.textContent = histList.hidden ? `Show past games (${recent.length})` : "Hide"; } })),
-      histList) : "";
-    const pick = h("select", { class: "field" },
-      builtins.map((l) => h("option", { value: "file:" + l.id, text: l.title })),
-      dbLabs.map((l) => h("option", { value: "db:" + l.id, text: l.title })));
+    const recentBox = h("div", { class: "lib hist" },
+      h("div", { class: "lib-head" }, h("p", { class: "eyebrow", text: "My game history" }),
+        recent.length ? h("button", { class: "btn btn-ghost sm", type: "button", text: `Show past games (${recent.length})`, onclick: (e) => { histList.hidden = !histList.hidden; e.target.textContent = histList.hidden ? `Show past games (${recent.length})` : "Hide"; } }) : h("span", { class: "muted", text: "No games yet" })),
+      histList);
+
+    const pick = h("select", { class: "field" }, mine.length ? units.map((u) => h("optgroup", { label: u }, mine.filter((l) => l.unit === u).map((l) => h("option", { value: l.key, text: l.title })))) : h("option", { value: "", text: "No labs yet for this course" }));
     let mode = "teams";
     const teamCount = h("select", { class: "field" }, Array.from({ length: MAX_TEAMS - 1 }, (_, i) => i + 2).map((n) => h("option", { value: n, text: n + " teams", selected: n === 6 })));
     const teamRow = h("label", { class: "lbl" }, "Number of teams", teamCount);
@@ -56,43 +170,69 @@
     code.addEventListener("input", () => { code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); });
     const msg = h("p", { class: "form-err", text: err || "" });
 
-    const hostBtn = h("button", { class: "btn btn-gold btn-lg", text: "Host new game", onclick: async () => {
+    const hostBtn = h("button", { class: "btn btn-gold btn-lg", text: "Host new game", disabled: !mine.length, onclick: async () => {
       hostBtn.disabled = true;
       try {
-        const [kind, id] = pick.value.split(/:(.+)/);
-        const content = kind === "file" ? window.LABS[id] : (dbLabs.find((l) => l.id === id) || {}).data;
+        const chosen = all.find((l) => l.key === pick.value);
         const n = mode === "solo" ? 0 : +teamCount.value;
-        const s = await Store.createSession({ labId: pick.value, lab: content, mode, teamCount: n, powerups: pu.checked, scare: sc.checked });
+        const s = await Store.createSession({ labId: pick.value, lab: chosen.data, mode, teamCount: n, powerups: pu.checked, scare: sc.checked, teacherId: me.id });
         for (let i = 0; i < n; i++) await Store.insert("teams", { session_id: s.id, name: "Team " + (i + 1), idx: i, section: 0 });
         open(s.id);
-      } catch (x) { console.error(x); msg.textContent = "Couldn't create a game. Make sure you ran the latest setup.sql in Supabase."; hostBtn.disabled = false; }
+      } catch (x) { console.error(x); msg.textContent = "Couldn't create a game. Make sure the latest update SQL was run in Supabase."; hostBtn.disabled = false; }
     } });
 
-    // Lab library
+    // Lab library (this course only)
     const fileIn = h("input", { type: "file", accept: ".json,application/json", hidden: true });
     const libMsg = h("p", { class: "lib-msg" });
+    const uploadBox = h("div", { class: "upload-box", hidden: true });
     fileIn.addEventListener("change", async () => {
       const f = fileIn.files[0]; fileIn.value = ""; if (!f) return;
-      libMsg.className = "lib-msg"; libMsg.textContent = "Checking…";
+      libMsg.className = "lib-msg"; libMsg.textContent = "Checking…"; uploadBox.hidden = true;
       let data;
-      try { data = JSON.parse(await f.text()); } catch (e) { libMsg.className = "lib-msg bad"; libMsg.textContent = "That file isn't a lab file (couldn't read it)."; return; }
+      try { data = JSON.parse(await f.text()); } catch (e) { libMsg.className = "lib-msg bad"; libMsg.textContent = "That file isn't a lab file (couldn't read it). If an AI made it, make sure you copied only the JSON."; return; }
       const problems = Game.validateLab(data);
       if (problems.length) { libMsg.className = "lib-msg bad"; libMsg.textContent = "Problems: " + problems.slice(0, 4).join(" "); return; }
-      try { await Store.insert("labs", { title: data.title, data }); startView(); }
-      catch (e) { console.error(e); libMsg.className = "lib-msg bad"; libMsg.textContent = "Couldn't save the lab. Make sure you ran the latest setup.sql."; }
+      libMsg.textContent = `“${data.title}” looks good. Which unit is it for?`;
+      const unitIn = h("input", { class: "field sm", list: "unitlist", placeholder: "e.g. Unit 7 · Early Statehood", value: data.unit || "" });
+      uploadBox.innerHTML = "";
+      uploadBox.append(h("datalist", { id: "unitlist" }, units.map((u) => h("option", { value: u }))),
+        h("div", { class: "row" }, unitIn, h("button", { class: "btn btn-gold sm", type: "button", text: "Save to " + COURSES[course], onclick: async () => {
+          const unit = unitIn.value.trim() || "Other";
+          try { await Store.insert("labs", { title: data.title, data, course, unit, added_by: me.id }); startView(); }
+          catch (e) { console.error(e); libMsg.className = "lib-msg bad"; libMsg.textContent = "Couldn't save the lab. Make sure update-v4.sql was run."; }
+        } })));
+      uploadBox.hidden = false; unitIn.focus();
     });
+    const promptNote = h("p", { class: "lib-msg", hidden: true });
     const lib = h("div", { class: "lib" },
-      h("div", { class: "lib-head" }, h("p", { class: "eyebrow", text: "Lab library" }), h("button", { class: "btn btn-ghost sm", type: "button", text: "+ Add lab file", onclick: () => fileIn.click() })),
-      fileIn, libMsg,
-      h("ul", { class: "lib-list" },
-        builtins.map((l) => h("li", {}, h("span", { text: l.title }), h("span", { class: "muted", text: `${l.rooms.length} rooms · built in` }))),
-        dbLabs.map((l) => h("li", {}, h("span", { text: l.title }), h("span", { class: "row" },
-          h("span", { class: "muted", text: `${(l.data.rooms || []).length} rooms` }),
-          h("button", { class: "btn btn-quiet sm", type: "button", text: "Delete", onclick: async () => { if (confirm(`Delete "${l.title}" from your library?`)) { await Store.remove("labs", { id: l.id }); startView(); } } }))))));
+      h("div", { class: "lib-head" }, h("p", { class: "eyebrow", text: `${COURSES[course]} labs` }),
+        h("div", { class: "row" },
+          h("button", { class: "btn btn-quiet sm", type: "button", text: "Copy AI lab prompt", onclick: async () => {
+            const text = LAB_PROMPT(COURSES[course]);
+            try { await navigator.clipboard.writeText(text); promptNote.textContent = "Copied. Paste it into Claude (or another AI) with your slides attached. Save what it gives back as a .json file and add it here."; }
+            catch (e) { promptNote.textContent = "Couldn't copy automatically. Select the text below and copy it."; promptNote.append(h("textarea", { class: "field field-area", readonly: true, text: text })); }
+            promptNote.hidden = false;
+          } }),
+          h("button", { class: "btn btn-ghost sm", type: "button", text: "+ Add lab file", onclick: () => fileIn.click() }))),
+      fileIn, libMsg, uploadBox, promptNote,
+      units.map((u) => h("div", { class: "unit-block" },
+        h("p", { class: "unit-name", text: u }),
+        h("ul", { class: "lib-list" }, mine.filter((l) => l.unit === u).map((l) => h("li", {}, h("span", { text: l.title }), h("span", { class: "row" },
+          h("span", { class: "muted", text: `${l.rooms} rooms${l.builtin ? " · built in" : ""}` }),
+          !l.builtin && (isAdmin() || l.added_by === me.id) ? h("button", { class: "btn btn-quiet sm", type: "button", text: "Delete", onclick: async () => { if (confirm(`Delete "${l.title}" for everyone in ${COURSES[course]}?`)) { await Store.remove("labs", { id: l.id }); startView(); } } }) : "")))))),
+      !mine.length ? h("p", { class: "muted", text: "No labs yet. Add one with + Add lab file." }) : "");
+
+    const courseTabs = myCourses().length > 1 || isAdmin() ? h("div", { class: "seg-ctl course-tabs" },
+      (isAdmin() ? Object.keys(COURSES) : myCourses()).map((c) => h("button", { type: "button", class: c === course ? "on" : "", text: COURSES[c], onclick: () => { course = c; startView(); } }))) : "";
 
     app.append(h("main", { class: "stage center" }, h("div", { class: "host-start wide" },
-      h("p", { class: "eyebrow", text: "Host console" }),
+      h("div", { class: "who" },
+        h("p", { class: "eyebrow", text: `${me.name} · ${myCourses().map((c) => COURSES[c]).join(" & ")}` }),
+        h("div", { class: "row" },
+          isAdmin() ? h("button", { class: "btn btn-quiet sm", type: "button", text: "Admin", onclick: adminView }) : "",
+          h("button", { class: "btn btn-quiet sm", type: "button", text: "Switch teacher", onclick: signOut }))),
       h("h1", { class: "display", text: "Start a game" }),
+      courseTabs,
       h("div", { class: "rule" }),
       h("label", { class: "lbl" }, "Lab", pick),
       h("div", { class: "lbl" }, "Game type", seg),
@@ -106,6 +246,58 @@
       h("div", { class: "row" }, code, h("button", { class: "btn btn-ghost", text: "Open", onclick: async () => {
         const s = await Store.sessionByCode(code.value); if (!s) { msg.textContent = "No game with that code."; return; } open(s.id);
       } })))));
+  }
+
+  // ---------- Admin (Dorman) ----------
+  async function adminView() {
+    if (!isAdmin()) return startView();
+    app.innerHTML = "";
+    const teachers = (await loadTeachers()) || [];
+    let labs = []; try { labs = await Store.list("labs", {}); } catch (e) {}
+    let games = []; try { games = await Store.recentSessions(24 * 60); } catch (e) {}
+    const tName = (id) => (teachers.find((t) => t.id === id) || {}).name || "—";
+    const courseBoxes = (sel) => Object.keys(COURSES).map((c) => { const cb = h("input", { type: "checkbox", value: c, checked: sel.includes(c) }); return h("label", { class: "check inline" }, cb, h("span", { text: c + "th" })); });
+
+    const addName = h("input", { class: "field sm", placeholder: "Last name" });
+    const addCourses = h("span", { class: "row" }, courseBoxes([]));
+    const tList = h("ul", { class: "lib-list" }, teachers.map((t) => {
+      const boxes = h("span", { class: "row" }, courseBoxes(t.courses || []));
+      return h("li", {},
+        h("span", {}, h("b", { text: t.name }), t.is_admin ? h("span", { class: "muted", text: " · admin" }) : ""),
+        h("span", { class: "row" }, boxes,
+          h("button", { class: "btn btn-quiet sm", type: "button", text: "Save", onclick: async () => {
+            const cs = [...boxes.querySelectorAll("input:checked")].map((x) => x.value);
+            await Store.update("teachers", { id: t.id }, { courses: cs }); adminView();
+          } }),
+          h("button", { class: "btn btn-quiet sm", type: "button", text: "Reset PIN", disabled: !t.pin_hash, onclick: async () => { if (confirm(`Reset ${t.name}'s PIN? They'll make a new one next time.`)) { await Store.update("teachers", { id: t.id }, { pin_hash: null }); adminView(); } } }),
+          t.id !== me.id ? h("button", { class: "btn btn-quiet sm", type: "button", text: "Remove", onclick: async () => { if (confirm(`Remove ${t.name}?`)) { await Store.remove("teachers", { id: t.id }); adminView(); } } }) : ""));
+    }));
+
+    const labRows = h("ul", { class: "lib-list" }, labs.map((l) => {
+      const cSel = h("select", { class: "field sm" }, Object.keys(COURSES).map((c) => h("option", { value: c, text: COURSES[c], selected: (l.course || "7") === c })));
+      const uIn = h("input", { class: "field sm", value: l.unit || "", placeholder: "Unit" });
+      return h("li", {}, h("span", { text: l.title }), h("span", { class: "row" }, cSel, uIn,
+        h("button", { class: "btn btn-quiet sm", type: "button", text: "Save", onclick: async () => { await Store.update("labs", { id: l.id }, { course: cSel.value, unit: uIn.value.trim() || "Other" }); adminView(); } }),
+        h("button", { class: "btn btn-quiet sm", type: "button", text: "Delete", onclick: async () => { if (confirm(`Delete "${l.title}"?`)) { await Store.remove("labs", { id: l.id }); adminView(); } } })));
+    }));
+
+    const when = (iso) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const gameRows = h("ul", { class: "lib-list" }, games.map((g) => h("li", {},
+      h("span", {}, h("b", { class: "recent-code", text: g.code }), ` ${tName(g.teacher_id)}`),
+      h("span", { class: "row" }, h("span", { class: "muted", text: `${when(g.created_at)} · ${g.status}` }),
+        h("button", { class: "btn btn-ghost sm", type: "button", text: "Open", onclick: () => { tab = g.status === "ended" ? "results" : "board"; open(g.id, true); } })))));
+
+    app.append(h("main", { class: "stage" }, h("div", { class: "admin" },
+      h("div", { class: "who" }, h("p", { class: "eyebrow", text: "Admin" }), h("button", { class: "btn btn-ghost sm", type: "button", text: "← Back", onclick: () => startView() })),
+      h("h1", { class: "display", text: "Department settings" }),
+      h("section", { class: "lib" }, h("p", { class: "eyebrow", text: "Teachers" }), tList,
+        h("div", { class: "row add-row" }, addName, addCourses, h("button", { class: "btn btn-gold sm", type: "button", text: "+ Add teacher", onclick: async () => {
+          const name = addName.value.trim(); const cs = [...addCourses.querySelectorAll("input:checked")].map((x) => x.value);
+          if (!name || !cs.length) return alert("Type a name and check at least one grade.");
+          await Store.insert("teachers", { name, courses: cs, is_admin: false, pin_hash: null }); adminView();
+        } }))),
+      h("section", { class: "lib" }, h("p", { class: "eyebrow", text: "Uploaded labs" }), labs.length ? labRows : h("p", { class: "muted", text: "None yet." })),
+      h("section", { class: "lib" }, h("p", { class: "eyebrow", text: "All games (last 60 days)" }), games.length ? gameRows : h("p", { class: "muted", text: "None yet." })))));
   }
 
   // ---------- Live ----------
@@ -397,6 +589,12 @@
     return el;
   }
 
+  // Per-student Simplify switch (only when the game is set to "only students I turn on")
+  function simpToggle(p) {
+    return ""; // Simplify removed
+    return h("button", { class: "chip-s" + (p.supports ? " on" : ""), type: "button", title: p.supports ? "Simplify is ON for " + p.name : "Turn on Simplify for " + p.name,
+      text: "\u2702", onclick: (e) => { e.stopPropagation(); Store.update("players", { id: p.id }, { supports: !p.supports }); } });
+  }
   function chip(p, team) {
     const N = lab.rooms.length;
     const sec = team ? team.section : -1;
@@ -408,6 +606,7 @@
       h("span", { class: "chip-name", text: p.name }),
       live ? h("span", { class: "chip-pts", text: String(p.score || 0) }) : "",
       out ? h("span", { class: "chip-tag", text: p.exit_done ? "Ticket in" : "Exit ticket" }) : "",
+      simpToggle(p),
       h("button", { class: "chip-x", type: "button", "aria-label": "Remove " + p.name, text: "×", onclick: (e) => { e.stopPropagation(); kick(p); } }));
     el.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", p.id); el.classList.add("dragging"); dragging = true; });
     el.addEventListener("dragend", () => { dragging = false; queueRender(true); });
@@ -471,6 +670,7 @@
         h("span", { class: "brow-room muted", text: tr.done ? (p.exit_done ? "Done" : "Exit ticket") : "Room " + ROMAN[t.section] }),
         Game.frozen(t) ? h("span", { class: "tag tag-ice", text: "❄" }) : h("span", {}),
         h("span", { class: "brow-pts", text: String(x.score) }),
+        simpToggle(p) || h("span", {}),
         h("button", { class: "chip-x show", type: "button", "aria-label": "Remove " + p.name, text: "×", onclick: () => kick(p) }));
     }));
   }
@@ -494,16 +694,16 @@
         const sc = mcs.filter((q) => ex[q.id] && ex[q.id].correct).length;
         return h("tr", { class: p.is_bot ? "is-bot" : "" },
           h("td", { text: p.name }), solo() ? "" : h("td", { text: teamName(p.team_id) }), h("td", { text: String(p.score || 0) }),
-          mcs.map((q) => h("td", { class: ex[q.id] ? (ex[q.id].correct ? "ok" : "no") : "", text: ex[q.id] ? (ex[q.id].correct ? "✓" : "✗") : "—" })),
+          mcs.map((q) => h("td", { class: ex[q.id] ? (ex[q.id].correct ? "ok" : "no") : "", text: ex[q.id] ? (ex[q.id].correct ? "\u2713" : "\u2717") + (ex[q.id].simplified ? " (S)" : "") : "\u2014" })),
           h("td", { text: p.exit_done ? `${sc}/${mcs.length}` : "Not done" }),
-          resp.map((q) => h("td", { class: "wide", text: ex[q.id] ? ex[q.id].text : "" })),
+          resp.map((q) => h("td", { class: "wide", text: ex[q.id] ? (ex[q.id].simplified ? "(S) " : "") + ex[q.id].text : "" })),
           h("td", {}, h("button", { class: "btn btn-quiet sm", type: "button", text: "Download", onclick: () => pdfFor(p) })));
       })));
     const csv = () => {
       const rows = [["Student", "Team", "Points", ...mcs.map((q) => qLabel(q)), "Exit score", ...resp.map((q) => qLabel(q) + " response")]];
       people.filter((p) => !p.is_bot).forEach((p) => {
         const ex = p.exit || {};
-        rows.push([p.name, solo() ? "" : teamName(p.team_id), p.score || 0, ...mcs.map((q) => (ex[q.id] ? (ex[q.id].correct ? "Correct" : "Wrong: " + ex[q.id].choice) : "")), p.exit_done ? mcs.filter((q) => ex[q.id] && ex[q.id].correct).length + "/" + mcs.length : "Not done", ...resp.map((q) => (ex[q.id] ? ex[q.id].text : ""))]);
+        rows.push([p.name, solo() ? "" : teamName(p.team_id), p.score || 0, ...mcs.map((q) => (ex[q.id] ? (ex[q.id].correct ? "Correct" : "Wrong: " + ex[q.id].choice) + (ex[q.id].simplified ? " (simplified)" : "") : "")), p.exit_done ? mcs.filter((q) => ex[q.id] && ex[q.id].correct).length + "/" + mcs.length : "Not done", ...resp.map((q) => (ex[q.id] ? (ex[q.id].simplified ? "(simplified) " : "") + ex[q.id].text : ""))]);
       });
       const text = rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(",")).join("\n");
       const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: `lab-${S.session.code}.csv` });
@@ -515,7 +715,7 @@
         solo() ? h("span", {}) : h("span", { class: "gem g" + (x.team.idx % 10) }),
         h("span", { class: "pod-name", text: x.team.name }),
         h("span", { class: "muted", text: `${x.score} pts` + (x.bonus ? ` · incl. +${x.bonus} finish bonus` : "") + (x.team.finished_at ? "" : ` · Room ${ROMAN[Math.min(x.team.section, lab.rooms.length - 1)]}`) })))),
-      h("p", { class: "muted small-note", text: solo() ? "Points: 100 first try, 50 after a miss, −20 per hint, plus finish bonus." : "Team points = average of members' points + finish bonus (1st +300, 2nd +200, 3rd +100)." }),
+      h("p", { class: "muted small-note", text: (solo() ? "Points: 100 first try, 50 after a miss, −20 per hint, plus finish bonus." : "Team points = average of members' points + finish bonus (1st +300, 2nd +200, 3rd +100).") }),
       h("div", { class: "results-head" }, h("h2", { class: "display sm", text: "Students" }), h("button", { class: "btn btn-ghost sm", text: "Download spreadsheet (.csv)", onclick: csv })),
       h("div", { class: "table-wrap" }, table));
   }
@@ -535,10 +735,10 @@
       if ((await sha(input.value.trim().toLowerCase())) === window.LAB_CONFIG.HOST_PIN_HASH) { Store.local.set(PIN_KEY, window.LAB_CONFIG.HOST_PIN_HASH); boot(); }
       else { msg.textContent = "Wrong password."; input.value = ""; input.focus(); }
     } },
-      h("p", { class: "eyebrow", text: "Teachers only" }),
+      h("p", { class: "eyebrow", text: "Barwise Live Labs \u00b7 Teachers only" }),
       h("h1", { class: "display", text: "Host console" }),
       h("div", { class: "rule" }),
-      h("label", { class: "lbl" }, "Teacher password", input), msg,
+      h("label", { class: "lbl" }, "Department password", input), msg,
       h("button", { class: "btn btn-gold btn-lg", type: "submit", text: "Unlock" }),
       h("a", { class: "teacher-link", href: "index.html", text: "Back to the student page" }));
     app.append(h("main", { class: "stage center" }, form));
@@ -552,7 +752,17 @@
     if (legacy && !Store.tab.get(SAVE)) Store.tab.set(SAVE, legacy);
     Store.local.del(SAVE);
     const saved = Store.tab.get(SAVE);
-    if (saved && saved.sessionId) open(saved.sessionId); else startView();
+    const who = Store.local.get(TEACHER_KEY);
+    (async () => {
+      if (who) {
+        const list = await loadTeachers();
+        const t = list && list.find((x) => x.id === who.id);
+        if (t && t.pin_hash && t.pin_hash === who.ok) { me = t; course = myCourses()[0] || "7"; }
+        else Store.local.del(TEACHER_KEY);
+      }
+      if (!me) return pickTeacherView();
+      if (saved && saved.sessionId) open(saved.sessionId); else startView();
+    })();
   }
   boot();
 })();

@@ -145,6 +145,14 @@
         }
         if (q.type === "map" && !r.map) errs.push(`${w} is a map question but the room has no map.`);
       });
+      if (r.es && Array.isArray(r.es.reading) && window.UI && window.UI.sentences) {
+        const UI = window.UI;
+        r.reading.forEach((para, pi) => {
+          const alt = r.es.reading[pi];
+          if (typeof para === "string" && Array.isArray(alt) && alt.length !== UI.sentences(para).length)
+            errs.push(`${where} Spanish paragraph ${pi + 1} needs ${UI.sentences(para).length} sentences (it has ${alt.length}).`);
+        });
+      }
     });
     if (lab.exit && !Array.isArray(lab.exit)) errs.push("Exit ticket must be a list.");
     return errs;

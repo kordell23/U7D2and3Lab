@@ -569,3 +569,26 @@ select.field option, select.field optgroup { background: var(--panel); color: va
 .panel.library .lib-list li .row { flex-wrap: nowrap; white-space: nowrap; }
 .dash-head .course-tabs button { white-space: nowrap; padding: 10px 16px; }
 .dash-head .course-tabs { min-width: 0; }
+
+/* Join screen: title + department lineup + one-row join bar */
+.join-home { max-width: 1280px; padding: 34px 32px 40px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.home-title { margin: 0 0 6px; font: 600 clamp(30px, 4.4vw, 60px)/1.05 var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--text); animation: rise .7s var(--ease) both; }
+.home-title span { background: linear-gradient(180deg, var(--gold-2), var(--gold) 60%, var(--gold-deep)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lineup { margin: 6px 0 0; width: 100%; animation: rise .9s var(--ease) .1s both; }
+.lineup img { width: 100%; height: auto; display: block; filter: drop-shadow(0 24px 30px rgba(0,0,0,.5)); }
+.join-bar { width: min(980px, 100%); margin-top: -6px; padding: 20px 24px 8px; border: 1px solid var(--line-2); border-radius: 22px; background: linear-gradient(180deg, rgba(27,27,30,.92), rgba(18,18,20,.92)); backdrop-filter: blur(10px); box-shadow: 0 30px 80px -30px rgba(0,0,0,.9); position: relative; z-index: 2; animation: rise .8s var(--ease) .2s both; text-align: left; }
+.join-fields { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+.join-fields .lbl { flex: 1 1 180px; margin-bottom: 0; }
+.join-fields .lbl .field { margin-top: 6px; }
+.join-fields .field-code { font-size: 24px; padding: 11px 12px; }
+.join-go { flex: 0 0 auto; }
+.join-go .btn-lg { width: auto; padding: 15px 30px; white-space: nowrap; }
+.join-bar .form-err { margin: 8px 0 6px; }
+.join-home .teacher-link { margin-top: 14px; }
+@media (max-width: 720px) {
+  .join-home { padding: 20px 16px 30px; }
+  .home-title { letter-spacing: .06em; }
+  .join-fields { flex-direction: column; align-items: stretch; }
+  .join-fields .lbl { flex: none; }
+  .join-go .btn-lg { width: 100%; }
+}

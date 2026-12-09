@@ -62,18 +62,18 @@
       } catch (e) { console.error(e); err.textContent = "Couldn't connect. Check your internet."; }
     }
     code.addEventListener("input", () => { code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); lookup(); });
-    const form = h("form", { class: "join-card", onsubmit: (e) => { e.preventDefault(); join(found, code.value, name.value, teamSel.value, false, err, extra, btn); } },
-      h("p", { class: "eyebrow", text: "Barwise Live Labs" }),
-      h("h1", { class: "display", text: "Join your class" }),
-      h("label", { class: "lbl" }, "Game code", code),
-      h("label", { class: "lbl" }, "Your name", name),
-      teamLbl,
-      err, extra, btn,
-      h("a", { class: "teacher-link", href: "host.html", text: "Teacher login" }));
-    const photo = h("figure", { class: "hero-photo" },
-      h("figcaption", {}, h("span", { class: "eyebrow", text: "A message from your teachers" }), h("p", { class: "hero-quote", text: "Y’all kick this lab’s butt!" })),
-      h("img", { src: "teachers.webp", alt: "Your teachers in karate uniforms" }));
-    app.append(h("main", { class: "stage join-split" }, photo, form));
+    const form = h("form", { class: "join-bar", onsubmit: (e) => { e.preventDefault(); join(found, code.value, name.value, teamSel.value, false, err, extra, btn); } },
+      h("div", { class: "join-fields" },
+        h("label", { class: "lbl" }, "Game code", code),
+        h("label", { class: "lbl" }, "Your name", name),
+        teamLbl,
+        h("div", { class: "join-go" }, btn)),
+      err, extra);
+    app.append(h("main", { class: "stage join-home" },
+      h("h1", { class: "home-title" }, "Barwise Live", h("span", { text: " Learning Labs" })),
+      h("figure", { class: "lineup" }, h("img", { src: "teachers.webp", alt: "Barwise history teachers dressed as explorers, Texans, and colonists" })),
+      form,
+      h("a", { class: "teacher-link", href: "host.html", text: "Teacher login" })));
     (prefill?.code ? name : code).focus();
     if (prefill?.code) lookup();
   }
